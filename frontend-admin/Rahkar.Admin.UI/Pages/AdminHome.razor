@@ -1,0 +1,25 @@
+@page "/"
+@layout AdminLayout
+
+<h4 class="mb-3">داشبورد مدیریت</h4>
+<div class="row g-3">
+    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">درخواست‌های باز</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">معوقات</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">پرداخت امروز</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">کالاهای فعال</div></div></div>
+</div>
+<div class="mt-4 p-3 bg-white rounded border">
+    <h6>دسترسی سریع</h6>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-sm btn-danger" href="products/new">کالای جدید</a>
+        <a class="btn btn-sm btn-outline-secondary" href="products/import">ورود اکسل</a>
+        <a class="btn btn-sm btn-outline-secondary" href="plans">طرح‌ها</a>
+        <a class="btn btn-sm btn-outline-secondary" href="inquiries">استعلامات</a>
+        <a class="btn btn-sm btn-outline-secondary" href="reports/finance">گزارش مالی</a>
+    </div>
+</div>
+<style>
+    .stat-card { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1rem; }
+    .stat-n { font-size:1.5rem; font-weight:700; color:#e11d48; }
+    .stat-l { color:#6b7280; font-size:.85rem; }
+</style>

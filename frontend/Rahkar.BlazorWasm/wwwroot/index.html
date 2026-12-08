@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#c8102e" />
+    <meta name="description" content="سامانه اعطای تسهیلات مالی راهکار" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="راهکار" />
+    <title>راهکار | Blazor WASM</title>
+    <base href="/" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="icon" type="image/png" href="favicon.png" />
+    <link href="_content/BootstrapBlazor.FontAwesome/css/font-awesome.min.css" rel="stylesheet" />
+    <link href="_content/BootstrapBlazor/css/bootstrap.blazor.bundle.min.css" rel="stylesheet" />
+    <link href="_content/Rahkar.UI/css/wireframe.css" rel="stylesheet" />
+    <link href="css/app.css" rel="stylesheet" />
+</head>
+<body>
+    <div id="app">
+        <div style="text-align:center;padding:3rem;font-family:Tahoma,sans-serif;color:#c8102e">
+            <div style="font-size:2rem;font-weight:800">راهکار</div>
+            <div style="color:#6b7280;margin-top:.5rem">در حال بارگذاری...</div>
+        </div>
+    </div>
+    <script src="_content/BootstrapBlazor/js/bootstrap.blazor.bundle.min.js"></script>
+    <script src="_framework/blazor.webassembly.js"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function () {
+                navigator.serviceWorker.register('service-worker.js')
+                    .then(function (r) { console.log('SW registered', r.scope); })
+                    .catch(function (e) { console.warn('SW failed', e); });
+            });
+        }
+    </script>
+</body>
+</html>

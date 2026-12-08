@@ -1,0 +1,34 @@
+using Rahkar.Application.Interfaces;
+using Rahkar.Domain.Entities;
+using Rahkar.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace Rahkar.Infrastructure.Services;
+
+public class FacilityPlanService : IFacilityPlanService
+{
+    private readonly ApplicationDbContext _db;
+
+    public FacilityPlanService(ApplicationDbContext db) => _db = db;
+
+    public async Task<FacilityPlan?> GetByIdAsync(Guid id, CancellationToken ct = default)
+        => await _db.FacilityPlans
+            .Include(p => p.RequiredCollaterals)
+            .Include(p => p.InquiryRequirements)
+            .FirstOrDefaultAsync(p => p.Id == id, ct);
+
+    public async Task<IReadOnlyList<FacilityPlan>> GetActivePlansAsync(Guid? categoryId = null, Guid? supplierId = null, CancellationToken ct = default)
+    {
+        var query = _db.FacilityPlans.Where(p => p.IsActive);
+        if (categoryId.HasValue)
+            query = query.Where(p => p.ProductCategoryId == null || p.ProductCategoryId == categoryId);
+        if (supplierId.HasValue)
+            query = query.Where(p => p.SupplierId == null || p.SupplierId == supplierId);
+        return await query.ToListAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<FacilityPlan>> GetPlansForProductAsync(Guid productCategoryId, CancellationToken ct = default)
+        => await _db.FacilityPlans
+            .Where(p => p.IsActive && (p.ProductCategoryId == null || p.ProductCategoryId == productCategoryId))
+            .ToListAsync(ct);
+}

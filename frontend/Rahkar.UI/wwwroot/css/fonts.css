@@ -1,0 +1,10 @@
+@font-face {
+  font-family: 'Yekan';
+  src: url('../fonts/yekan-400.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+html, body, button, input, select, textarea, .btn, .form-control {
+  font-family: 'Yekan', Tahoma, 'Segoe UI', sans-serif !important;
+}

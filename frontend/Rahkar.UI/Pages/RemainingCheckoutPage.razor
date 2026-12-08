@@ -1,0 +1,107 @@
+@page "/checkout/remaining"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject NavigationManager Nav
+@inject AuthState Auth
+
+<div class="container py-3" style="max-width:520px">
+    <h5 class="text-danger mb-3">پرداخت باقیمانده و نهایی‌سازی قرارداد</h5>
+
+    @if (_loading)
+    {
+        <div class="text-muted">در حال بارگذاری…</div>
+    }
+    else if (_done)
+    {
+        <div class="text-center py-4">
+            <div class="fs-1 text-success">✓</div>
+            <h5 class="text-success">قرارداد جاری شد</h5>
+            <p class="small text-muted">پیگیری پرداخت: <span dir="ltr">@_tracking</span></p>
+            <button class="btn btn-danger" @onclick='() => Nav.NavigateTo("dashboard?tab=requests")'>مشاهده در داشبورد</button>
+        </div>
+    }
+    else
+    {
+        <div class="card mb-3">
+            <div class="card-body text-end">
+                <div class="small text-muted">شماره درخواست</div>
+                <div class="fw-bold" dir="ltr">@(_req?.RequestNumber ?? "—")</div>
+                <hr />
+                <div class="d-flex justify-content-between"><span>جمع سبد</span><strong>@(((_req?.CartTotalRial ?? Amount) ?? 0).ToString("N0")) ریال</strong></div>
+                <div class="d-flex justify-content-between"><span>مبلغ تسهیلات</span><strong class="text-success">@((_req?.FacilityAmountRial ?? 0).ToString("N0")) ریال</strong></div>
+                <div class="d-flex justify-content-between mt-2"><span>باقیمانده قابل پرداخت</span><strong class="text-danger fs-5">@Payable.ToString("N0") ریال</strong></div>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="alert alert-danger">@_error</div>
+        }
+
+        <div class="mb-3">
+            <label class="form-label">شماره کارت (شبیه‌سازی)</label>
+            <input class="form-control" maxlength="19" @bind="_card" placeholder="6037-****-****-****" />
+        </div>
+        <div class="row g-2 mb-3">
+            <div class="col-6">
+                <label class="form-label">CVV2</label>
+                <input class="form-control" maxlength="4" @bind="_cvv" />
+            </div>
+            <div class="col-6">
+                <label class="form-label">انقضا</label>
+                <input class="form-control" maxlength="5" @bind="_exp" placeholder="MM/YY" />
+            </div>
+        </div>
+        <button class="btn btn-danger w-100" disabled="@_busy" @onclick="Pay">
+            @(_busy ? "در حال پرداخت…" : "پرداخت و انعقاد قرارداد")
+        </button>
+        <button class="btn btn-link w-100 mt-2" @onclick='() => Nav.NavigateTo("dashboard?tab=requests")'>انصراف</button>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "requestId")] public Guid? RequestId { get; set; }
+    [SupplyParameterFromQuery(Name = "amount")] public long? Amount { get; set; }
+
+    private RequestDto? _req;
+    private bool _loading = true, _busy, _done;
+    private string? _error, _tracking;
+    private string _card = "", _cvv = "", _exp = "";
+
+    private long Payable => _req?.RemainingPayableRial ?? Amount ?? 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+        if (RequestId is null) { _error = "شناسه درخواست مشخص نیست"; _loading = false; return; }
+        try
+        {
+            _req = await Api.GetRequestAsync(RequestId.Value);
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _loading = false; }
+    }
+
+    private async Task Pay()
+    {
+        if (RequestId is null) return;
+        if (Payable < 0) { _error = "مبلغ نامعتبر"; return; }
+        _busy = true; _error = null;
+        try
+        {
+            // شبیه‌سازی درگاه
+            await Task.Delay(800);
+            _tracking = "RK" + DateTime.Now.ToString("yyyyMMddHHmmss");
+            if (Payable > 0)
+            {
+                var (ok, track, msg) = await Api.PayAsync("mock", Payable);
+                if (!ok) { _error = msg; return; }
+                _tracking = track ?? _tracking;
+            }
+            await Api.FinalizeAfterPaymentAsync(RequestId.Value, _tracking);
+            _done = true;
+        }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; }
+    }
+}

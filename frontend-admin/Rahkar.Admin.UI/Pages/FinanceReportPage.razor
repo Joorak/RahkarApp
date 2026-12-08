@@ -1,0 +1,735 @@
+@page "/reports/finance"
+@layout AdminLayout
+
+<h4 class="mb-3">گزارش‌های مالی</h4>
+
+@* ========== فیلترها ========== *@
+<div class="card p-3 mb-3">
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        @foreach (var p in Presets)
+        {
+            <button type="button" class="btn btn-sm @(ActivePreset == p.Key ? "btn-danger" : "btn-outline-secondary")"
+                    @onclick="() => ApplyPreset(p.Key)">@p.Label</button>
+        }
+    </div>
+    <div class="row g-2 align-items-end">
+        <div class="col-6 col-md-2">
+            <label class="form-label small">از تاریخ</label>
+            <input type="date" class="form-control form-control-sm" @bind="From" @bind:after="OnCustomRange" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">تا تاریخ</label>
+            <input type="date" class="form-control form-control-sm" @bind="To" @bind:after="OnCustomRange" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">نوع گزارش</label>
+            <select class="form-select form-select-sm" @bind="Kind" @bind:after="Refresh">
+                <option value="due">اقساط سررسید در بازه</option>
+                <option value="overdue">معوقات (Aging)</option>
+                <option value="payments">پرداخت‌ها در بازه</option>
+                <option value="partial">پرداخت ناقص</option>
+                <option value="summary">خلاصه وصول روزانه</option>
+                <option value="byContract">به تفکیک قرارداد</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">گروه‌بندی</label>
+            <select class="form-select form-select-sm" @bind="GroupBy" @bind:after="Refresh">
+                <option value="none">بدون</option>
+                <option value="day">روزانه</option>
+                <option value="week">هفتگی</option>
+                <option value="month">ماهانه</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">وضعیت</label>
+            <select class="form-select form-select-sm" @bind="StatusFilter" @bind:after="Refresh">
+                <option value="all">همه</option>
+                <option value="paid">پرداخت‌شده</option>
+                <option value="overdue">معوق</option>
+                <option value="partial">ناقص</option>
+                <option value="pending">سررسیدنشده</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">جستجوی قرارداد</label>
+            <input class="form-control form-control-sm" dir="ltr" @bind="ContractQ" @bind:event="oninput" @bind:after="Refresh" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">حداقل مبلغ</label>
+            <input type="number" class="form-control form-control-sm" @bind="MinAmount" @bind:after="Refresh" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">حداکثر مبلغ</label>
+            <input type="number" class="form-control form-control-sm" @bind="MaxAmount" @bind:after="Refresh" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label small">بازه معوقه</label>
+            <select class="form-select form-select-sm" @bind="AgingBucket" @bind:after="Refresh">
+                <option value="all">همه</option>
+                <option value="1-30">۱–۳۰</option>
+                <option value="31-60">۳۱–۶۰</option>
+                <option value="61-90">۶۱–۹۰</option>
+                <option value="90+">۹۰+</option>
+            </select>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="small text-muted">@From.ToString("yyyy/MM/dd") – @To.ToString("yyyy/MM/dd") · @DaySpan روز</div>
+        </div>
+        <div class="col-6 col-md-3 d-flex gap-2 justify-content-end flex-wrap">
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ResetFilters">پاکسازی</button>
+            <button type="button" class="btn btn-sm btn-danger" @onclick="Refresh">اعمال</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" @onclick="ExportCsv">CSV</button>
+        </div>
+    </div>
+</div>
+
+@* ========== KPI ========== *@
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md-2"><div class="kpi"><div class="v">@Fmt(KpiDue)</div><div class="l">مبلغ سررسید</div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi"><div class="v text-danger">@Fmt(KpiOverdue)</div><div class="l">مانده معوق</div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi"><div class="v text-success">@Fmt(KpiPaid)</div><div class="l">وصول‌شده</div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi"><div class="v">@KpiCollectionPct.ToString("0.0")٪</div><div class="l">نرخ وصول</div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi"><div class="v">@KpiCount</div><div class="l">تعداد قسط</div></div></div>
+    <div class="col-6 col-md-2"><div class="kpi"><div class="v text-warning">@KpiContracts</div><div class="l">تعداد قرارداد</div></div></div>
+</div>
+
+@* ========== نمودارها ========== *@
+<div class="row g-3 mb-3">
+    <div class="col-lg-7">
+        <div class="card p-3 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="mb-0">روند سررسید در برابر وصول</h6>
+                <span class="small text-muted">@ChartSeriesLabel</span>
+            </div>
+            @if (TrendPoints.Count == 0)
+            {
+                <div class="text-muted small py-5 text-center">داده‌ای برای نمودار نیست</div>
+            }
+            else
+            {
+                <svg viewBox="0 0 640 240" class="w-100" style="max-height:260px">
+                    @{
+                        var maxY = Math.Max(1, TrendPoints.Max(p => Math.Max(p.Due, p.Paid)));
+                        const double padL = 48, padR = 12, padT = 16, padB = 36;
+                        const double w = 640, h = 240;
+                        var plotW = w - padL - padR;
+                        var plotH = h - padT - padB;
+                        var n = TrendPoints.Count;
+                        double X(int i) => padL + (n <= 1 ? plotW / 2 : i * plotW / (n - 1));
+                        double Y(long v) => padT + plotH - (v / (double)maxY) * plotH;
+                        string Poly(Func<TrendPt, long> sel) =>
+                            string.Join(" ", TrendPoints.Select((p, i) => $"{X(i):0.##},{Y(sel(p)):0.##}"));
+                        // grid
+                    }
+                    @for (var g = 0; g <= 4; g++)
+                    {
+                        var yy = 16 + g * (240 - 16 - 36) / 4.0;
+                        var val = maxY * (4 - g) / 4.0;
+                        <line x1="48" y1="@yy" x2="628" y2="@yy" stroke="#e5e7eb" stroke-width="1" />
+                        <svg:text x="44" y="@(yy + 4)" text-anchor="end" font-size="10" fill="#9ca3af">@Short(val)</svg:text>
+                    }
+                    <polyline fill="none" stroke="#fca5a5" stroke-width="2" points="@Poly(p => p.Due)" />
+                    <polyline fill="none" stroke="#22c55e" stroke-width="2.5" points="@Poly(p => p.Paid)" />
+                    @for (var i = 0; i < TrendPoints.Count; i++)
+                    {
+                        var p = TrendPoints[i];
+                        <circle cx="@X(i)" cy="@Y(p.Due)" r="3" fill="#e11d48" />
+                        <circle cx="@X(i)" cy="@Y(p.Paid)" r="3" fill="#16a34a" />
+                        <svg:text x="@X(i)" y="232" text-anchor="middle" font-size="9" fill="#6b7280">@p.Label</svg:text>
+                    }
+                </svg>
+                <div class="d-flex gap-3 small mt-1">
+                    <span><span class="leg due"></span> سررسید</span>
+                    <span><span class="leg paid"></span> وصول</span>
+                </div>
+            }
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="card p-3 h-100">
+            <h6 class="mb-2">ترکیب وضعیت اقساط</h6>
+            <div class="d-flex align-items-center gap-3">
+                <svg viewBox="0 0 120 120" width="140" height="140">
+                    @{
+                        var slices = StatusSlices;
+                        double total = Math.Max(1, slices.Sum(s => s.Value));
+                        double angle = -90;
+                    }
+                    @foreach (var s in slices)
+                    {
+                        var sweep = s.Value / total * 360;
+                        var large = sweep > 180 ? 1 : 0;
+                        var a1 = angle * Math.PI / 180;
+                        var a2 = (angle + sweep) * Math.PI / 180;
+                        var x1 = 60 + 50 * Math.Cos(a1);
+                        var y1 = 60 + 50 * Math.Sin(a1);
+                        var x2 = 60 + 50 * Math.Cos(a2);
+                        var y2 = 60 + 50 * Math.Sin(a2);
+                        var d = $"M60,60 L{x1:0.###},{y1:0.###} A50,50 0 {large} 1 {x2:0.###},{y2:0.###} Z";
+                        <path d="@d" fill="@s.Color" opacity="0.9" />
+                        angle += sweep;
+                    }
+                    <circle cx="60" cy="60" r="28" fill="#fff" />
+                    <svg:text x="60" y="58" text-anchor="middle" font-size="11" font-weight="700" fill="#111">@KpiCount</svg:text>
+                    <svg:text x="60" y="72" text-anchor="middle" font-size="9" fill="#6b7280">قسط</svg:text>
+                </svg>
+                <div class="flex-grow-1 small">
+                    @foreach (var s in StatusSlices)
+                    {
+                        <div class="d-flex justify-content-between mb-1">
+                            <span><span class="dot" style="background:@s.Color"></span> @s.Label</span>
+                            <span class="text-muted">@s.Value · @((s.Value / Math.Max(1.0, StatusSlices.Sum(x => x.Value)) * 100).ToString("0"))٪</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* نمودار افقی Aging *@
+<div class="card p-3 mb-3">
+    <h6 class="mb-3">توزیع مانده معوق بر اساس سن بدهی</h6>
+    @foreach (var b in AgingSummary)
+    {
+        var maxA = Math.Max(1, AgingSummary.Max(x => x.Amount));
+        var pct = b.Amount * 100.0 / maxA;
+        <div class="mb-2">
+            <div class="d-flex justify-content-between small mb-1">
+                <span>@b.Label <span class="text-muted">(@b.Count فقره)</span></span>
+                <span dir="ltr" class="fw-semibold">@Fmt(b.Amount)</span>
+            </div>
+            <div class="hbar"><div class="hfill" style="width:@pct.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%;background:@b.Color"></div></div>
+        </div>
+    }
+</div>
+
+@* جدول گروه‌بندی *@
+@if (GroupBy != "none" && GroupRows.Count > 0)
+{
+    <div class="card p-0 mb-3 overflow-hidden">
+        <div class="p-3 border-bottom"><h6 class="mb-0">خلاصه گروه‌بندی — @GroupByLabel</h6></div>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>بازه</th><th>تعداد</th><th>سررسید</th><th>وصول</th><th>مانده</th>
+                        <th>معوق</th><th>نرخ وصول</th><th style="min-width:140px">نمودار</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in GroupRows)
+                    {
+                        var pct = g.Due == 0 ? 0 : (double)g.Paid / g.Due * 100;
+                        <tr>
+                            <td>@g.Label</td>
+                            <td>@g.Count</td>
+                            <td dir="ltr">@Fmt(g.Due)</td>
+                            <td dir="ltr">@Fmt(g.Paid)</td>
+                            <td dir="ltr">@Fmt(g.Remain)</td>
+                            <td dir="ltr" class="text-danger">@Fmt(g.Overdue)</td>
+                            <td>@pct.ToString("0.0")٪</td>
+                            <td><div class="bar-track"><div class="bar-fill" style="width:@Math.Min(100,pct).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div></div></td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot class="table-light fw-semibold">
+                    <tr>
+                        <td>جمع</td>
+                        <td>@GroupRows.Sum(g => g.Count)</td>
+                        <td dir="ltr">@Fmt(GroupRows.Sum(g => g.Due))</td>
+                        <td dir="ltr">@Fmt(GroupRows.Sum(g => g.Paid))</td>
+                        <td dir="ltr">@Fmt(GroupRows.Sum(g => g.Remain))</td>
+                        <td dir="ltr" class="text-danger">@Fmt(GroupRows.Sum(g => g.Overdue))</td>
+                        <td colspan="2">@((GroupRows.Sum(g => g.Due) == 0 ? 0 : GroupRows.Sum(g => g.Paid) * 100.0 / GroupRows.Sum(g => g.Due)).ToString("0.0"))٪</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+
+@* جداول اصلی *@
+@if (Kind == "summary")
+{
+    <div class="card p-0 mb-3 overflow-hidden">
+        <div class="p-3 border-bottom"><h6 class="mb-0">خلاصه وصول روزانه</h6></div>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0">
+                <thead class="table-light">
+                    <tr><th>ردیف</th><th>تاریخ</th><th>تعداد پرداخت</th><th>مبلغ وصول</th><th>میانگین پرداخت</th><th>سهم از کل</th><th>روند</th></tr>
+                </thead>
+                <tbody>
+                    @{ var i = 1; }
+                    @foreach (var s in DailySummary)
+                    {
+                        var share = KpiPaid == 0 ? 0 : (double)s.Paid / KpiPaid * 100;
+                        var avg = s.Count == 0 ? 0 : s.Paid / s.Count;
+                        <tr>
+                            <td>@i</td>
+                            <td>@s.Day.ToString("yyyy/MM/dd")</td>
+                            <td>@s.Count</td>
+                            <td dir="ltr">@Fmt(s.Paid)</td>
+                            <td dir="ltr">@Fmt(avg)</td>
+                            <td>@share.ToString("0.0")٪</td>
+                            <td style="min-width:120px"><div class="bar-track"><div class="bar-fill bg-success" style="width:@share.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div></div></td>
+                        </tr>
+                        i++;
+                    }
+                </tbody>
+                <tfoot class="table-light fw-semibold">
+                    <tr>
+                        <td colspan="2">جمع</td>
+                        <td>@DailySummary.Sum(x => x.Count)</td>
+                        <td dir="ltr">@Fmt(DailySummary.Sum(x => x.Paid))</td>
+                        <td colspan="3"></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+else if (Kind == "byContract")
+{
+    <div class="card p-0 mb-3 overflow-hidden">
+        <div class="p-3 border-bottom"><h6 class="mb-0">جدول قراردادها</h6></div>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>#</th><th>قرارداد</th><th>تعداد قسط</th><th>جمع بدهی</th><th>وصول</th>
+                        <th>مانده</th><th>معوق</th><th>بیشینه تأخیر</th><th>نرخ وصول</th><th>وضعیت کلی</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @{ var ci = 1; }
+                    @foreach (var c in ContractSummary)
+                    {
+                        var pct = c.Due == 0 ? 0 : (double)c.Paid / c.Due * 100;
+                        <tr class="@(c.Remain > 0 ? "table-warning" : "")">
+                            <td>@ci</td>
+                            <td dir="ltr">@c.Contract</td>
+                            <td>@c.Count</td>
+                            <td dir="ltr">@Fmt(c.Due)</td>
+                            <td dir="ltr">@Fmt(c.Paid)</td>
+                            <td dir="ltr">@Fmt(c.Remain)</td>
+                            <td dir="ltr" class="text-danger">@Fmt(c.OverdueAmt)</td>
+                            <td>@c.MaxDelay روز</td>
+                            <td>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span>@pct.ToString("0.0")٪</span>
+                                    <div class="bar-track flex-grow-1"><div class="bar-fill" style="width:@Math.Min(100,pct).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div></div>
+                                </div>
+                            </td>
+                            <td><span class="badge @ContractBadge(c.Status)">@c.Status</span></td>
+                        </tr>
+                        ci++;
+                    }
+                </tbody>
+                <tfoot class="table-light fw-semibold">
+                    <tr>
+                        <td colspan="2">جمع</td>
+                        <td>@ContractSummary.Sum(c => c.Count)</td>
+                        <td dir="ltr">@Fmt(ContractSummary.Sum(c => c.Due))</td>
+                        <td dir="ltr">@Fmt(ContractSummary.Sum(c => c.Paid))</td>
+                        <td dir="ltr">@Fmt(ContractSummary.Sum(c => c.Remain))</td>
+                        <td dir="ltr" class="text-danger">@Fmt(ContractSummary.Sum(c => c.OverdueAmt))</td>
+                        <td colspan="3"></td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+else
+{
+    <div class="card p-0 mb-3 overflow-hidden">
+        <div class="p-3 border-bottom d-flex justify-content-between">
+            <h6 class="mb-0">جزئیات اقساط (@Rows.Count ردیف)</h6>
+            <span class="small text-muted">مرتب‌سازی: سررسید · قرارداد · شماره قسط</span>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-sm mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>#</th>
+                        <th>قرارداد</th>
+                        <th>قسط</th>
+                        <th>سررسید</th>
+                        <th>تاریخ پرداخت</th>
+                        <th>مبلغ قسط</th>
+                        <th>پرداختی</th>
+                        <th>مانده</th>
+                        <th>٪ پرداخت</th>
+                        <th>تأخیر</th>
+                        <th>بازه معوقه</th>
+                        <th>وضعیت</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (Rows.Count == 0)
+                    {
+                        <tr><td colspan="12" class="text-center text-muted py-4">ردیفی یافت نشد</td></tr>
+                    }
+                    else
+                    {
+                        var ri = 1;
+                        @foreach (var r in Rows)
+                        {
+                            var payPct = r.Amount == 0 ? 0 : (double)r.Paid / r.Amount * 100;
+                            <tr class="@RowClass(r)">
+                                <td>@ri</td>
+                                <td dir="ltr">@r.Contract</td>
+                                <td>@r.No</td>
+                                <td>@r.DueDate.ToString("yyyy/MM/dd")</td>
+                                <td>@(r.PaidDate?.ToString("yyyy/MM/dd") ?? "—")</td>
+                                <td dir="ltr">@Fmt(r.Amount)</td>
+                                <td dir="ltr">@Fmt(r.Paid)</td>
+                                <td dir="ltr">@Fmt(r.Remain)</td>
+                                <td>
+                                    <div class="d-flex align-items-center gap-1">
+                                        <span class="small">@payPct.ToString("0")٪</span>
+                                        <div class="bar-track flex-grow-1" style="min-width:48px"><div class="bar-fill bg-success" style="width:@Math.Min(100,payPct).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)%"></div></div>
+                                    </div>
+                                </td>
+                                <td>@(r.DelayDays > 0 ? $"{r.DelayDays} روز" : "—")</td>
+                                <td><span class="badge @AgingBadge(r.Aging)">@r.Aging</span></td>
+                                <td>@r.StatusFa</td>
+                            </tr>
+                            ri++;
+                        }
+                    }
+                </tbody>
+                @if (Rows.Count > 0)
+                {
+                    <tfoot class="table-light fw-semibold">
+                        <tr>
+                            <td colspan="5">جمع صفحه / فیلتر</td>
+                            <td dir="ltr">@Fmt(Rows.Sum(r => r.Amount))</td>
+                            <td dir="ltr">@Fmt(Rows.Sum(r => r.Paid))</td>
+                            <td dir="ltr">@Fmt(Rows.Sum(r => r.Remain))</td>
+                            <td colspan="4"></td>
+                        </tr>
+                    </tfoot>
+                }
+            </table>
+        </div>
+    </div>
+}
+
+@* جدول برترین معوقات *@
+<div class="card p-0 mb-3 overflow-hidden">
+    <div class="p-3 border-bottom"><h6 class="mb-0">۱۰ مورد با بیشترین مانده معوق</h6></div>
+    <div class="table-responsive">
+        <table class="table table-sm mb-0">
+            <thead class="table-light"><tr><th>#</th><th>قرارداد</th><th>قسط</th><th>سررسید</th><th>مانده</th><th>تأخیر</th></tr></thead>
+            <tbody>
+                @{ var ti = 1; }
+                @foreach (var r in TopOverdue)
+                {
+                    <tr>
+                        <td>@ti</td>
+                        <td dir="ltr">@r.Contract</td>
+                        <td>@r.No</td>
+                        <td>@r.DueDate.ToString("yyyy/MM/dd")</td>
+                        <td dir="ltr" class="text-danger fw-semibold">@Fmt(r.Remain)</td>
+                        <td>@r.DelayDays روز</td>
+                    </tr>
+                    ti++;
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(ExportHint))
+{
+    <div class="alert alert-info py-2 small">@ExportHint</div>
+}
+
+<style>
+    .kpi { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:.85rem 1rem; }
+    .kpi .v { font-size:1.1rem; font-weight:700; }
+    .kpi .l { color:#6b7280; font-size:.75rem; }
+    .bar-track { height:8px; background:#f3f4f6; border-radius:99px; overflow:hidden; }
+    .bar-fill { height:100%; background:#e11d48; border-radius:99px; }
+    .bar-fill.bg-success { background:#16a34a !important; }
+    .hbar { height:10px; background:#f3f4f6; border-radius:99px; overflow:hidden; }
+    .hfill { height:100%; border-radius:99px; }
+    .leg { display:inline-block; width:12px; height:12px; border-radius:3px; margin-left:4px; vertical-align:middle; }
+    .leg.due { background:#e11d48; }
+    .leg.paid { background:#16a34a; }
+    .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-left:6px; vertical-align:middle; }
+</style>
+
+@code {
+    sealed class InstallmentRow
+    {
+        public string Contract { get; set; } = "";
+        public int No { get; set; }
+        public DateTime DueDate { get; set; }
+        public DateTime? PaidDate { get; set; }
+        public long Amount { get; set; }
+        public long Paid { get; set; }
+        public long Remain => Math.Max(0, Amount - Paid);
+        public string Status { get; set; } = "pending";
+        public string StatusFa => Status switch { "paid" => "پرداخت‌شده", "overdue" => "معوق", "partial" => "ناقص", _ => "سررسیدنشده" };
+        public int DelayDays { get; set; }
+        public string Aging { get; set; } = "—";
+    }
+    sealed class GroupRow
+    {
+        public string Label { get; set; } = "";
+        public int Count { get; set; }
+        public long Due { get; set; }
+        public long Paid { get; set; }
+        public long Overdue { get; set; }
+        public long Remain => Math.Max(0, Due - Paid);
+    }
+    sealed class ContractRow
+    {
+        public string Contract { get; set; } = "";
+        public int Count { get; set; }
+        public long Due { get; set; }
+        public long Paid { get; set; }
+        public long OverdueAmt { get; set; }
+        public long Remain => Math.Max(0, Due - Paid);
+        public int MaxDelay { get; set; }
+        public string Status { get; set; } = "";
+    }
+    sealed class DaySum { public DateTime Day { get; set; } public int Count { get; set; } public long Paid { get; set; } }
+    sealed class AgingBucketSum { public string Label { get; set; } = ""; public long Amount { get; set; } public int Count { get; set; } public string Color { get; set; } = "#e11d48"; }
+    sealed class TrendPt { public string Label { get; set; } = ""; public long Due { get; set; } public long Paid { get; set; } }
+    sealed class Slice { public string Label { get; set; } = ""; public double Value { get; set; } public string Color { get; set; } = "#ccc"; }
+
+    static readonly (string Key, string Label)[] Presets =
+    {
+        ("today","امروز"),("yesterday","دیروز"),("7d","۷ روز"),("thisWeek","این هفته"),
+        ("thisMonth","این ماه"),("lastMonth","ماه قبل"),("thisQuarter","این فصل"),("thisYear","امسال"),("custom","دلخواه")
+    };
+
+    string ActivePreset = "thisMonth";
+    DateTime From = new(DateTime.Today.Year, DateTime.Today.Month, 1);
+    DateTime To = DateTime.Today;
+    string Kind = "due", GroupBy = "month", StatusFilter = "all", ContractQ = "", AgingBucket = "all";
+    long? MinAmount, MaxAmount;
+    string? ExportHint;
+
+    List<InstallmentRow> All = new(), Rows = new(), TopOverdue = new();
+    List<GroupRow> GroupRows = new();
+    List<ContractRow> ContractSummary = new();
+    List<DaySum> DailySummary = new();
+    List<AgingBucketSum> AgingSummary = new();
+    List<TrendPt> TrendPoints = new();
+    List<Slice> StatusSlices = new();
+
+    long KpiDue, KpiOverdue, KpiPaid;
+    double KpiCollectionPct;
+    int KpiCount, KpiContracts;
+    int DaySpan => Math.Max(1, (To.Date - From.Date).Days + 1);
+    string GroupByLabel => GroupBy switch { "day" => "روزانه", "week" => "هفتگی", "month" => "ماهانه", _ => "" };
+    string ChartSeriesLabel => GroupBy == "none" ? "ماهانه (خودکار)" : GroupByLabel;
+
+    protected override void OnInitialized() { Seed(); Refresh(); }
+
+    void ApplyPreset(string key)
+    {
+        ActivePreset = key;
+        var today = DateTime.Today;
+        switch (key)
+        {
+            case "today": From = To = today; break;
+            case "yesterday": From = To = today.AddDays(-1); break;
+            case "7d": From = today.AddDays(-6); To = today; break;
+            case "thisWeek":
+                var d = ((int)today.DayOfWeek + 1) % 7;
+                From = today.AddDays(-d); To = today; break;
+            case "thisMonth": From = new DateTime(today.Year, today.Month, 1); To = today; break;
+            case "lastMonth":
+                var lm = today.AddMonths(-1);
+                From = new DateTime(lm.Year, lm.Month, 1);
+                To = new DateTime(lm.Year, lm.Month, DateTime.DaysInMonth(lm.Year, lm.Month)); break;
+            case "thisQuarter":
+                var q = (today.Month - 1) / 3;
+                From = new DateTime(today.Year, q * 3 + 1, 1); To = today; break;
+            case "thisYear": From = new DateTime(today.Year, 1, 1); To = today; break;
+        }
+        Refresh();
+    }
+    void OnCustomRange() { ActivePreset = "custom"; if (From > To) (From, To) = (To, From); Refresh(); }
+    void ResetFilters()
+    {
+        Kind = "due"; GroupBy = "month"; StatusFilter = "all"; ContractQ = ""; AgingBucket = "all";
+        MinAmount = MaxAmount = null; ApplyPreset("thisMonth");
+    }
+
+    void Refresh()
+    {
+        ExportHint = null;
+        var today = DateTime.Today;
+        foreach (var r in All)
+        {
+            if (r.Paid >= r.Amount) { r.Status = "paid"; r.DelayDays = 0; r.Aging = "—"; }
+            else if (r.DueDate.Date > today) { r.Status = "pending"; r.DelayDays = 0; r.Aging = "—"; }
+            else if (r.Paid > 0) { r.Status = "partial"; r.DelayDays = (today - r.DueDate.Date).Days; r.Aging = AgingLabel(r.DelayDays); }
+            else { r.Status = "overdue"; r.DelayDays = (today - r.DueDate.Date).Days; r.Aging = AgingLabel(r.DelayDays); }
+        }
+
+        IEnumerable<InstallmentRow> q = Kind switch
+        {
+            "payments" or "summary" => All.Where(r => r.PaidDate is DateTime pd && pd.Date >= From && pd.Date <= To && r.Paid > 0),
+            "overdue" => All.Where(r => r.Status is "overdue" or "partial"),
+            "partial" => All.Where(r => r.Status == "partial"),
+            _ => All.Where(r => r.DueDate.Date >= From && r.DueDate.Date <= To)
+        };
+        if (StatusFilter != "all") q = q.Where(r => r.Status == StatusFilter);
+        if (!string.IsNullOrWhiteSpace(ContractQ)) q = q.Where(r => r.Contract.Contains(ContractQ.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (MinAmount is long minA) q = q.Where(r => r.Amount >= minA);
+        if (MaxAmount is long maxA) q = q.Where(r => r.Amount <= maxA);
+        if (AgingBucket != "all") q = q.Where(r => MatchAging(r.DelayDays, AgingBucket));
+
+        Rows = q.OrderBy(r => r.DueDate).ThenBy(r => r.Contract).ThenBy(r => r.No).ToList();
+        KpiDue = Rows.Sum(r => r.Amount);
+        KpiPaid = Rows.Sum(r => r.Paid);
+        KpiOverdue = Rows.Where(r => r.Status is "overdue" or "partial").Sum(r => r.Remain);
+        KpiCollectionPct = KpiDue == 0 ? 0 : (double)KpiPaid / KpiDue * 100;
+        KpiCount = Rows.Count;
+        KpiContracts = Rows.Select(r => r.Contract).Distinct().Count();
+
+        AgingSummary = new()
+        {
+            SumAging("۱–۳۰ روز", 1, 30, "#fbbf24"),
+            SumAging("۳۱–۶۰ روز", 31, 60, "#f97316"),
+            SumAging("۶۱–۹۰ روز", 61, 90, "#ef4444"),
+            SumAging("بیش از ۹۰ روز", 91, 10000, "#7f1d1d")
+        };
+
+        StatusSlices = new List<Slice>
+        {
+            new Slice{ Label="پرداخت‌شده", Value=Rows.Count(r=>r.Status=="paid"), Color="#22c55e" },
+            new Slice{ Label="معوق", Value=Rows.Count(r=>r.Status=="overdue"), Color="#e11d48" },
+            new Slice{ Label="ناقص", Value=Rows.Count(r=>r.Status=="partial"), Color="#f97316" },
+            new Slice{ Label="سررسیدنشده", Value=Rows.Count(r=>r.Status=="pending"), Color="#94a3b8" }
+        }.Where(s => s.Value > 0).ToList();
+        if (StatusSlices.Count == 0) StatusSlices.Add(new Slice{ Label="خالی", Value=1, Color="#e5e7eb" });
+
+        BuildGroups();
+        BuildContractSummary();
+        BuildDailySummary();
+        BuildTrend();
+        TopOverdue = All.Where(r => r.Remain > 0 && r.Status is "overdue" or "partial")
+            .OrderByDescending(r => r.Remain).Take(10).ToList();
+    }
+
+    AgingBucketSum SumAging(string label, int minD, int maxD, string color)
+    {
+        var set = All.Where(r => r.Status is "overdue" or "partial" && r.DelayDays >= minD && r.DelayDays <= maxD);
+        return new() { Label = label, Count = set.Count(), Amount = set.Sum(r => r.Remain), Color = color };
+    }
+
+    void BuildGroups()
+    {
+        GroupRows = new();
+        var gb = GroupBy == "none" ? "month" : GroupBy;
+        if (Rows.Count == 0) return;
+        DateTime KeyDate(InstallmentRow r) => Kind is "payments" or "summary" ? (r.PaidDate?.Date ?? r.DueDate.Date) : r.DueDate.Date;
+        string LabelOf(DateTime d) => gb switch
+        {
+            "day" => d.ToString("MM/dd"),
+            "week" => d.AddDays(-((int)d.DayOfWeek + 1) % 7).ToString("MM/dd") + "…",
+            _ => d.ToString("yyyy/MM")
+        };
+        GroupRows = Rows.GroupBy(r => LabelOf(KeyDate(r)))
+            .Select(g => new GroupRow
+            {
+                Label = g.Key,
+                Count = g.Count(),
+                Due = g.Sum(x => x.Amount),
+                Paid = g.Sum(x => x.Paid),
+                Overdue = g.Where(x => x.Status is "overdue" or "partial").Sum(x => x.Remain)
+            }).OrderBy(g => g.Label).ToList();
+        if (GroupBy == "none") GroupRows = new(); // جدول گروه‌بندی فقط وقتی انتخاب شده
+    }
+
+    void BuildTrend()
+    {
+        var gb = GroupBy == "none" ? "month" : GroupBy;
+        DateTime KeyDate(InstallmentRow r) => r.DueDate.Date;
+        string LabelOf(DateTime d) => gb switch
+        {
+            "day" => d.ToString("dd"),
+            "week" => d.AddDays(-((int)d.DayOfWeek + 1) % 7).ToString("MM/dd"),
+            _ => d.ToString("yy/MM")
+        };
+        // برای روند از داده فیلترشده زمانی روی Due استفاده می‌کنیم
+        var src = All.Where(r => r.DueDate.Date >= From && r.DueDate.Date <= To).ToList();
+        if (src.Count == 0) src = Rows;
+        TrendPoints = src.GroupBy(r => LabelOf(KeyDate(r)))
+            .Select(g => new TrendPt { Label = g.Key, Due = g.Sum(x => x.Amount), Paid = g.Sum(x => x.Paid) })
+            .OrderBy(t => t.Label).Take(18).ToList();
+    }
+
+    void BuildContractSummary()
+    {
+        ContractSummary = Rows.GroupBy(r => r.Contract).Select(g => new ContractRow
+        {
+            Contract = g.Key,
+            Count = g.Count(),
+            Due = g.Sum(x => x.Amount),
+            Paid = g.Sum(x => x.Paid),
+            OverdueAmt = g.Where(x => x.Status is "overdue" or "partial").Sum(x => x.Remain),
+            MaxDelay = g.Max(x => x.DelayDays),
+            Status = g.Any(x => x.Status == "overdue") ? "دارای معوقه"
+                : g.Any(x => x.Status == "partial") ? "ناقص"
+                : g.All(x => x.Status == "paid") ? "تسویه" : "جاری"
+        }).OrderByDescending(c => c.Remain).ToList();
+    }
+
+    void BuildDailySummary()
+    {
+        DailySummary = Rows.Where(r => r.PaidDate is not null && r.Paid > 0)
+            .GroupBy(r => r.PaidDate!.Value.Date)
+            .Select(g => new DaySum { Day = g.Key, Count = g.Count(), Paid = g.Sum(x => x.Paid) })
+            .OrderBy(x => x.Day).ToList();
+    }
+
+    void ExportCsv()
+    {
+        ExportHint = $"CSV با {Rows.Count} ردیف آماده است (Contract,No,Due,Paid,Amount,PaidAmt,Remain,Delay,Status). اتصال دانلود فایل در نسخه بعد.";
+    }
+
+    static string Fmt(long v) => v.ToString("N0");
+    static string Short(double v) => v >= 1_000_000_000 ? $"{v / 1_000_000_000:0.#}B" : v >= 1_000_000 ? $"{v / 1_000_000:0.#}M" : v.ToString("0");
+    static string AgingLabel(int days) => days switch { <= 0 => "—", <= 30 => "۱–۳۰", <= 60 => "۳۱–۶۰", <= 90 => "۶۱–۹۰", _ => "۹۰+" };
+    static bool MatchAging(int days, string b) => b switch { "1-30" => days is >= 1 and <= 30, "31-60" => days is >= 31 and <= 60, "61-90" => days is >= 61 and <= 90, "90+" => days > 90, _ => true };
+    static string RowClass(InstallmentRow r) => r.Status switch { "overdue" => "table-warning", "partial" => "table-danger", _ => "" };
+    static string AgingBadge(string a) => a switch { "۱–۳۰" => "bg-warning text-dark", "۳۱–۶۰" => "bg-danger", "۶۱–۹۰" => "bg-danger", "۹۰+" => "bg-dark", _ => "bg-secondary" };
+    static string ContractBadge(string s) => s switch { "دارای معوقه" => "bg-danger", "ناقص" => "bg-warning text-dark", "تسویه" => "bg-success", _ => "bg-secondary" };
+
+    void Seed()
+    {
+        var rnd = new Random(42);
+        var contracts = new[] { "14050719-001", "14050720-014", "14050721-003", "14050601-110", "14050802-055", "14050910-077" };
+        All = new();
+        var today = DateTime.Today;
+        foreach (var c in contracts)
+        {
+            var start = today.AddMonths(-7);
+            for (var i = 1; i <= 8; i++)
+            {
+                var due = start.AddMonths(i);
+                var amount = 70_000_000L + rnd.Next(0, 20) * 10_000_000L;
+                long paid = 0; DateTime? paidDate = null;
+                if (due < today.AddDays(-50)) { paid = amount; paidDate = due.AddDays(rnd.Next(0, 4)); }
+                else if (due < today.AddDays(-15))
+                {
+                    if (rnd.NextDouble() > 0.35) { paid = amount; paidDate = due.AddDays(rnd.Next(0, 10)); }
+                    else if (rnd.NextDouble() > 0.45) { paid = amount / 2; paidDate = due.AddDays(2); }
+                }
+                else if (due <= today && rnd.NextDouble() > 0.55) { paid = amount; paidDate = due; }
+                All.Add(new InstallmentRow { Contract = c, No = i, DueDate = due, Amount = amount, Paid = paid, PaidDate = paidDate });
+            }
+        }
+    }
+}

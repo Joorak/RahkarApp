@@ -1,0 +1,107 @@
+@page "/installments"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<h5 class="mb-3">جدول اقساط</h5>
+
+<div class="wf-card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label">مبلغ (ریال)</label>
+            <input class="form-control" type="number" @bind="Principal" dir="ltr" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label">نرخ اسمی %</label>
+            <input class="form-control" type="number" step="0.1" @bind="Rate" dir="ltr" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label">تعداد اقساط</label>
+            <input class="form-control" type="number" @bind="Count" dir="ltr" />
+        </div>
+        <div class="col-6 col-md-2">
+            <label class="form-label">نرخ واقعی %</label>
+            <input class="form-control" type="number" step="0.1" @bind="RealRate" dir="ltr" />
+        </div>
+        <div class="col-12 col-md-3">
+            <button class="btn btn-danger w-100" disabled="@Busy" @onclick="Calculate">محاسبه</button>
+        </div>
+    </div>
+    @if (FeeAmount > 0)
+    {
+        <div class="alert alert-info small mt-3 mb-0">
+            کارمزد تقریبی (مابه‌التفاوت نرخ): <strong>@FeeAmount.ToString("N0")</strong> ریال
+        </div>
+    }
+</div>
+
+@if (!string.IsNullOrEmpty(Error)) { <div class="alert alert-danger">@Error</div> }
+
+@if (Rows is { Count: > 0 })
+{
+    <div class="table-responsive wf-card">
+        <table class="table table-bordered table-sm mb-0 text-center">
+            <thead class="table-secondary">
+                <tr>
+                    <th>شماره قسط</th><th>تاریخ قسط</th><th>مبلغ قسط</th>
+                    <th>فرع قسط</th><th>اصل قسط</th><th>مانده از اصل</th><th>مانده از فرع</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var r in Rows)
+                {
+                    <tr>
+                        <td>@r.Number</td>
+                        <td>@r.DueDate.ToString("yyyy/MM/dd")</td>
+                        <td>@r.Payment.ToString("N0")</td>
+                        <td>@r.Interest.ToString("N0")</td>
+                        <td>@r.Principal.ToString("N0")</td>
+                        <td>@r.RemainingPrincipal.ToString("N0")</td>
+                        <td>@r.RemainingInterest.ToString("N0")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private decimal Principal = 1_000_000_000, Rate = 23, RealRate = 18;
+    private int Count = 12;
+    private bool Busy;
+    private string? Error;
+    private decimal FeeAmount;
+    private List<InstallmentCalculator.Row>? Rows;
+
+    protected override void OnInitialized()
+    {
+        if (!Auth.IsAuthenticated) Nav.NavigateTo("login");
+    }
+
+    private async Task Calculate()
+    {
+        Busy = true; Error = null; Rows = null;
+        try
+        {
+            var apiRows = await Api.CalculatePmtAsync(Principal, Rate, Count);
+            if (apiRows is { Count: > 0 })
+            {
+                var totalInt = apiRows.Sum(x => x.Interest);
+                var rem = totalInt;
+                Rows = apiRows.Select(x =>
+                {
+                    rem -= x.Interest;
+                    return new InstallmentCalculator.Row(x.Number, x.DueDate, x.Payment, x.Interest, x.Principal, x.RemainingPrincipal, Math.Max(0, rem));
+                }).ToList();
+            }
+            else
+            {
+                Rows = InstallmentCalculator.Build(Principal, Rate, Count);
+            }
+            FeeAmount = InstallmentCalculator.EstimateUpfrontFee(Rows.Sum(r => r.Interest), Rate, RealRate);
+        }
+        catch (Exception ex) { Error = ex.Message; }
+        finally { Busy = false; }
+    }
+}

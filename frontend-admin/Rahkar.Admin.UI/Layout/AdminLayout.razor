@@ -1,0 +1,67 @@
+@inherits LayoutComponentBase
+@inject AdminAuthState Auth
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="admin-shell">
+    <aside class="admin-side">
+        <div class="brand">راهکار · ادمین</div>
+        <nav>
+            <NavLink href="" Match="NavLinkMatch.All">داشبورد</NavLink>
+            <NavLink href="products">کالاها</NavLink>
+            <NavLink href="products/new">ورود تک‌کالا</NavLink>
+            <NavLink href="products/import">ورود اکسل کالا</NavLink>
+            <NavLink href="inquiries">استعلامات</NavLink>
+            <NavLink href="plans">طرح‌های تسهیلات</NavLink>
+            <NavLink href="users">کاربران</NavLink>
+            <NavLink href="reports/finance">گزارش مالی</NavLink>
+            <NavLink href="settings">پیکربندی</NavLink>
+        </nav>
+        <div class="side-foot">
+            @if (Auth.IsAuthenticated)
+            {
+                <div class="small text-muted">@Auth.DisplayName</div>
+                <button class="btn btn-sm btn-outline-light mt-1" @onclick="Logout">خروج</button>
+            }
+            else
+            {
+                <NavLink href="login">ورود</NavLink>
+            }
+        </div>
+    </aside>
+    <main class="admin-main">
+        <header class="admin-top">
+            <span class="text-muted small">پنل مدیریت سامانه تسهیلات</span>
+        </header>
+        <div class="admin-content">
+            @Body
+        </div>
+    </main>
+</div>
+
+<style>
+    .admin-shell { display: flex; min-height: 100vh; background: #f3f4f6; font-family: Tahoma, Vazirmatn, sans-serif; direction: rtl; }
+    .admin-side {
+        width: 240px; background: #111827; color: #e5e7eb; display: flex; flex-direction: column; padding: 1rem .75rem;
+    }
+    .brand { font-weight: 700; color: #f43f5e; margin-bottom: 1.25rem; padding: 0 .5rem; }
+    .admin-side nav { display: flex; flex-direction: column; gap: .25rem; flex: 1; }
+    .admin-side nav a {
+        color: #d1d5db; text-decoration: none; padding: .55rem .65rem; border-radius: 8px; font-size: .9rem;
+    }
+    .admin-side nav a.active, .admin-side nav a:hover { background: #1f2937; color: #fff; }
+    .side-foot { border-top: 1px solid #374151; padding-top: .75rem; margin-top: .75rem; }
+    .admin-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .admin-top { background: #fff; border-bottom: 1px solid #e5e7eb; padding: .75rem 1.25rem; }
+    .admin-content { padding: 1.25rem; }
+    @@media (max-width: 768px) {
+        .admin-shell { flex-direction: column; }
+        .admin-side { width: 100%; }
+    }
+</style>
+
+@code {
+    protected override void OnInitialized() => Auth.Changed += StateHasChanged;
+    public void Dispose() => Auth.Changed -= StateHasChanged;
+    private void Logout() { Auth.Clear(); Nav.NavigateTo("login"); }
+}

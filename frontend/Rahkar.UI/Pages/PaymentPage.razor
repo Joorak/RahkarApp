@@ -1,0 +1,168 @@
+@page "/payment"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject CartService Cart
+@inject NavigationManager Nav
+
+<div class="payment-page">
+    <h4 class="text-primary mb-3 text-end">انتخاب درگاه پرداخت</h4>
+
+    <div class="d-flex justify-content-center">
+        <div class="card shadow-sm border-0 pay-card">
+            <div class="card-body">
+                <p class="text-center text-muted mb-3">
+                    مبلغ: <strong class="text-dark">@DisplayAmount.ToString("N0")</strong> ریال
+                </p>
+
+                @if (Loading)
+                {
+                    <div class="text-center py-3">
+                        <div class="spinner-border text-primary" role="status"></div>
+                        <div class="small text-muted mt-2">در حال دریافت درگاه‌ها...</div>
+                    </div>
+                }
+                else if (Gateways.Count == 0)
+                {
+                    <div class="alert alert-warning py-2">درگاهی یافت نشد.</div>
+                }
+                else
+                {
+                    @foreach (var g in Gateways)
+                    {
+                        var code = g.Code;
+                        var selected = Selected == code;
+                        <button type="button"
+                                class="gateway-row @(selected ? "on" : "")"
+                                @onclick="() => Selected = code">
+                            <span class="fw-semibold">@g.Title</span>
+                            <span class="radio @(selected ? "checked" : "")"></span>
+                        </button>
+                    }
+
+                    <button type="button" class="btn btn-success w-100 mt-3"
+                            disabled="@(Busy || string.IsNullOrEmpty(Selected) || DisplayAmount <= 0)"
+                            @onclick="Pay">
+                        @if (Busy) { <span class="spinner-border spinner-border-sm me-1"></span> }
+                        پرداخت
+                    </button>
+                }
+
+                @if (DisplayAmount <= 0 && !Loading)
+                {
+                    <div class="alert alert-danger mt-3 py-2 small mb-0">
+                        مبلغ پرداخت صفر است. از سبد خرید با اقلام معتبر وارد این صفحه شوید.
+                        <a href="cart" class="alert-link">بازگشت به سبد</a>
+                    </div>
+                }
+
+                @if (!string.IsNullOrEmpty(Message))
+                {
+                    <div class="alert alert-@(Ok ? "success" : "danger") mt-3 py-2 mb-0">@Message</div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    .payment-page { direction: rtl; }
+    .pay-card { width: 100%; max-width: 480px; border-radius: 16px; }
+    .gateway-row {
+        width: 100%; display: flex; justify-content: space-between; align-items: center;
+        border: 1px solid #e5e7eb; border-radius: 12px; padding: .85rem 1rem; margin-bottom: .5rem;
+        background: #fff; cursor: pointer; text-align: right;
+    }
+    .gateway-row.on { border-color: #2563eb; background: #eef4ff; }
+    .radio {
+        width: 18px; height: 18px; border: 2px solid #9ca3af; border-radius: 50%;
+        display: inline-block; position: relative;
+    }
+    .radio.checked { border-color: #2563eb; }
+    .radio.checked::after {
+        content: ""; position: absolute; inset: 3px; background: #2563eb; border-radius: 50%;
+    }
+</style>
+
+@code {
+    /// <summary>مبلغ از query (ریال). اگر نبود از جمع سبد محاسبه می‌شود.</summary>
+    [SupplyParameterFromQuery(Name = "amount")] public long Amount { get; set; }
+
+    private List<GatewayDto> Gateways { get; set; } = new();
+    private string Selected = "Mellat";
+    private bool Loading = true, Busy, Ok;
+    private string? Message;
+    private long DisplayAmount;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ResolveAmount();
+        await LoadGatewaysAsync();
+    }
+
+    private void ResolveAmount()
+    {
+        if (Amount > 0)
+        {
+            DisplayAmount = Amount;
+            return;
+        }
+        // قیمت سبد به تومان است → ریال
+        var fromCart = (long)(Cart.TotalToman * 10);
+        DisplayAmount = fromCart > 0 ? fromCart : 0;
+    }
+
+    private async Task LoadGatewaysAsync()
+    {
+        Loading = true;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            var list = await Api.GetGatewaysAsync().WaitAsync(cts.Token);
+            Gateways = list is { Count: > 0 }
+                ? list
+                : DemoGateways();
+        }
+        catch
+        {
+            Gateways = DemoGateways();
+        }
+        finally
+        {
+            Loading = false;
+            if (string.IsNullOrEmpty(Selected) && Gateways.Count > 0)
+                Selected = Gateways[0].Code;
+        }
+    }
+
+    private static List<GatewayDto> DemoGateways() =>
+    [
+        new("Mellat", "بانک ملت"),
+        new("Parsian", "بانک پارسیان"),
+        new("Melli", "بانک ملی"),
+        new("Saman", "بانک سامان")
+    ];
+
+    private async Task Pay()
+    {
+        if (DisplayAmount <= 0)
+        {
+            Ok = false;
+            Message = "مبلغ نامعتبر است.";
+            return;
+        }
+
+        Busy = true;
+        Message = null;
+        try
+        {
+            // شبیه‌سازی درگاه کارت
+            Nav.NavigateTo($"/gateway/pay?amount={DisplayAmount}&gateway={Uri.EscapeDataString(Selected)}&returnUrl={Uri.EscapeDataString("/cart")}");
+        }
+        catch (Exception ex)
+        {
+            Ok = false;
+            Message = ex.Message;
+            Busy = false;
+        }
+    }
+}

@@ -1,0 +1,481 @@
+@*
+  کامپوننت قابل‌استفاده مجدد اعتبارسنجی اشخاص.
+
+  پارامترها:
+  - NationalId (اختیاری) — اگر پر باشد فقط‌خواندنی
+  - BirthDate (اختیاری) — اگر پر باشد فقط‌خواندنی
+  - Mobile (اجباری) — اگر پر باشد فقط‌خواندنی
+  - PaymentGatewayUrl (اجباری)
+  - Inquiries (اجباری) — جدول استعلامات با وضعیت
+
+  منطق شروع:
+  - بدون هیچ سابقه استعلام → مرحله ورود اطلاعات (۳ باکس) سپس رضایت
+  - با سابقه (حتی ناقص) → مستقیم مرحله رضایت + لیست رنگی
+  - همه معتبر → رضایت با مبلغ صفر؛ «تأیید و ادامه» بدون درگاه و بدون اجرای مجدد
+*@
+@inject InquiryApiRunner InquiryRunner
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<div class="pcc">
+    @if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <div class="alert alert-danger py-2">@ErrorMessage</div>
+    }
+    @if (!string.IsNullOrEmpty(InfoMessage))
+    {
+        <div class="alert alert-info py-2">@InfoMessage</div>
+    }
+
+    @* —— فقط وقتی سابقه نیست —— *@
+    @if (_phase == Phase.DataEntry)
+    {
+        <h6 class="mb-3">اطلاعات هویتی برای اعتبارسنجی</h6>
+        <p class="text-muted small">سابقه‌ای از استعلام برای شما ثبت نشده؛ لطفاً اطلاعات را تکمیل کنید.</p>
+        <div class="row g-2 mb-3">
+            <div class="col-12 col-md-4">
+                <label class="form-label">کد ملی</label>
+                <input class="form-control" dir="ltr" maxlength="10"
+                       value="@_nationalId" disabled="@_nationalIdLocked"
+                       @oninput="e => _nationalId = Digits(e, 10)" />
+            </div>
+            <div class="col-12 col-md-4">
+                <label class="form-label">تاریخ تولد</label>
+                <input class="form-control" dir="ltr" placeholder="1370/01/01"
+                       value="@_birthDate" disabled="@_birthLocked"
+                       @oninput="OnBirthInput" />
+            </div>
+            <div class="col-12 col-md-4">
+                <label class="form-label">شماره موبایل <span class="text-danger">*</span></label>
+                <input class="form-control" dir="ltr" maxlength="11"
+                       value="@_mobile" disabled="@_mobileLocked"
+                       @oninput="e => _mobile = Digits(e, 11)" />
+            </div>
+        </div>
+        <div class="d-flex justify-content-end gap-2">
+            <button type="button" class="btn btn-danger" @onclick="GoConsent">شروع اعتبارسنجی</button>
+        </div>
+    }
+    else if (_phase == Phase.Consent)
+    {
+        <h6 class="mb-2">رضایت و محرمانگی</h6>
+        <div class="consent-box mb-3">
+            <p class="mb-2">
+                با ادامه فرآیند، مشتری موافقت می‌کند که استعلامات هویتی و اعتباری لازم برای اعطای تسهیلات
+                از منابع مجاز دریافت شود. داده‌ها مطابق سیاست حفظ محرمانگی شرکت راهکار نگهداری و صرفاً
+                در چارچوب بررسی درخواست استفاده می‌شود.
+            </p>
+            <p class="mb-0 small text-muted">
+                استعلام‌های «معتبر» مجدداً اجرا یا هزینه‌دار نمی‌شوند. موارد منقضی یا انجام‌نشده نیاز به اقدام دارند.
+            </p>
+        </div>
+
+        <h6 class="mb-2">فهرست استعلامات</h6>
+        <div class="table-responsive mb-2">
+            <table class="table table-sm table-bordered align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>عنوان</th>
+                        <th>منبع</th>
+                        <th>وضعیت</th>
+                        <th>هزینه (ریال)</th>
+                        <th>نتیجه قبلی</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var q in _items)
+                    {
+                        <tr class="@RowClass(q.Validity)">
+                            <td>@q.Title</td>
+                            <td>@q.Source</td>
+                            <td><span class="badge @BadgeClass(q.Validity)">@q.ValidityFa</span></td>
+                            <td dir="ltr">@(q.NeedsAction ? q.CostRial.ToString("N0") : "۰")</td>
+                            <td class="small">@(q.PreviousResult ?? "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="pay-summary mb-3">
+            @if (_allValid)
+            {
+                <span class="text-success">همه استعلامات معتبرند — نیازی به پرداخت یا اجرای مجدد نیست.</span>
+            }
+            else
+            {
+                <span>
+                    مبلغ قابل پرداخت بابت استعلام‌های نیازمند اقدام:
+                    <strong class="text-danger">@_payable.ToString("N0")</strong> ریال
+                </span>
+            }
+        </div>
+
+        <div class="d-flex justify-content-between flex-wrap gap-2">
+            @if (_startedFromDataEntry)
+            {
+                <button type="button" class="btn btn-outline-secondary" @onclick="() => _phase = Phase.DataEntry">قبلی</button>
+            }
+            else
+            {
+                <span></span>
+            }
+            <button type="button" class="btn btn-danger" @onclick="ConfirmAndPay">
+                @(_allValid ? "تأیید و ادامه" : (_payable > 0 ? "تأیید و پرداخت" : "تأیید و اجرای استعلام"))
+            </button>
+        </div>
+    }
+    else if (_phase == Phase.Running)
+    {
+        <h6 class="mb-3">اجرای استعلامات</h6>
+        <label class="form-label small mb-1">پیشرفت کل</label>
+        <div class="progress mb-3" style="height:12px">
+            <div class="progress-bar @(_runFinished ? (_result.AllSucceeded ? "bg-success" : "bg-danger") : "bg-danger")" style="width:@_overallPct%"></div>
+        </div>
+        @if (!_runFinished)
+        {
+            <label class="form-label small mb-1">استعلام جاری: @_currentTitle</label>
+            <div class="progress mb-3" style="height:10px">
+                <div class="progress-bar bg-warning progress-bar-striped progress-bar-animated" style="width:@_currentPct%"></div>
+            </div>
+        }
+        else
+        {
+            <div class="alert @(_result.AllSucceeded ? "alert-success" : "alert-danger") py-2">
+                @if (_result.AllSucceeded)
+                {
+                    <text>همه استعلامات با موفقیت انجام شد.</text>
+                }
+                else
+                {
+                    <text>برخی استعلامات ناموفق بودند. تا رفع خطا امکان ادامه وجود ندارد.</text>
+                }
+            </div>
+        }
+        <div class="table-responsive">
+            <table class="table table-sm table-bordered">
+                <thead class="table-light"><tr><th>استعلام</th><th>وضعیت</th><th>%</th><th>نتیجه</th></tr></thead>
+                <tbody>
+                    @foreach (var r in _runs)
+                    {
+                        <tr class="@(r.Success ? "table-success" : (_runFinished ? "table-danger" : ""))">
+                            <td>@r.Title</td>
+                            <td>@r.Status</td>
+                            <td>@r.Percent</td>
+                            <td class="small">@r.Result</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (_runFinished)
+        {
+            <div class="d-flex justify-content-end gap-2 mt-3">
+                @if (!_result.AllSucceeded)
+                {
+                    <button type="button" class="btn btn-outline-secondary" @onclick="RetryRun">تلاش مجدد</button>
+                }
+                <button type="button" class="btn btn-danger" disabled="@(!_result.AllSucceeded)" @onclick="Finish">
+                    ادامه به انتخاب طرح
+                </button>
+            </div>
+        }
+    }
+</div>
+
+<style>
+    .pcc { width: 100%; }
+    .consent-box {
+        background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 12px;
+        padding: .9rem 1rem; font-size: .9rem; line-height: 1.7;
+    }
+    .pay-summary {
+        background: #fff7ed; border: 1px solid #fed7aa; border-radius: 10px;
+        padding: .65rem .9rem; font-size: .9rem;
+    }
+</style>
+
+@code {
+    private enum Phase { DataEntry, Consent, Running, Done }
+
+    [Parameter] public string? NationalId { get; set; }
+    [Parameter] public string? BirthDate { get; set; }
+    /// <summary>شماره موبایل — اجباری</summary>
+    [Parameter, EditorRequired] public string Mobile { get; set; } = "";
+    [Parameter, EditorRequired] public string PaymentGatewayUrl { get; set; } = "/gateway/pay";
+    [Parameter, EditorRequired] public List<InquiryDefinitionItem> Inquiries { get; set; } = new();
+    [Parameter] public string? ReturnUrl { get; set; }
+    [Parameter] public EventCallback<PersonCreditCheckResult> OnCompleted { get; set; }
+
+    [SupplyParameterFromQuery(Name = "payment")] public string? PaymentStatus { get; set; }
+    [SupplyParameterFromQuery(Name = "tracking")] public string? PaymentTracking { get; set; }
+    [SupplyParameterFromQuery(Name = "amount")] public long? PaymentAmount { get; set; }
+
+    private Phase _phase = Phase.DataEntry;
+    private string _nationalId = "", _birthDate = "", _mobile = "";
+    private bool _nationalIdLocked, _birthLocked, _mobileLocked;
+    private bool _startedFromDataEntry;
+    private bool _allValid;
+    private bool _hasAnyHistory;
+    private List<InquiryDefinitionItem> _items = new();
+    private List<InquiryRunResult> _runs = new();
+    private PersonCreditCheckResult _result = new();
+    private string? ErrorMessage, InfoMessage;
+    private long _payable;
+    private int _overallPct, _currentPct;
+    private string _currentTitle = "—";
+    private bool _paymentHandled;
+    private bool _runFinished;
+
+    protected override void OnInitialized()
+    {
+        _nationalId = NationalId ?? "";
+        _birthDate = BirthDate ?? "";
+        _mobile = Mobile ?? "";
+        _nationalIdLocked = !string.IsNullOrWhiteSpace(NationalId);
+        _birthLocked = !string.IsNullOrWhiteSpace(BirthDate);
+        _mobileLocked = !string.IsNullOrWhiteSpace(Mobile);
+
+        _items = (Inquiries ?? new()).Select(Clone).ToList();
+        _hasAnyHistory = _items.Any(i => i.Validity != InquiryValidity.NotDone);
+        _allValid = _items.Count > 0 && _items.All(i => i.Validity == InquiryValidity.Valid);
+        RecalcPayable();
+
+        // فقط بدون سابقه → فرم ورود؛ در غیر این صورت مستقیم رضایت/لیست
+        if (!_hasAnyHistory)
+        {
+            _phase = Phase.DataEntry;
+            _startedFromDataEntry = true;
+        }
+        else
+        {
+            _phase = Phase.Consent;
+            _startedFromDataEntry = false;
+            if (_allValid)
+                InfoMessage = "سوابق اعتبارسنجی معتبر است. با تأیید ادامه دهید.";
+        }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_paymentHandled) return;
+        if (string.Equals(PaymentStatus, "ok", StringComparison.OrdinalIgnoreCase))
+        {
+            _paymentHandled = true;
+            _result.PaymentSucceeded = true;
+            _result.PaymentTrackingCode = PaymentTracking;
+            _result.AmountPaidRial = PaymentAmount ?? _payable;
+            InfoMessage = $"پرداخت موفق — پیگیری: {PaymentTracking}";
+            await StartRunningAsync();
+        }
+        else if (string.Equals(PaymentStatus, "cancel", StringComparison.OrdinalIgnoreCase))
+        {
+            _paymentHandled = true;
+            _phase = Phase.Consent;
+            ErrorMessage = "پرداخت لغو شد.";
+        }
+    }
+
+    private void RecalcPayable()
+    {
+        _payable = _items.Where(i => i.NeedsAction).Sum(i => Math.Max(0, i.CostRial));
+        _allValid = _items.Count > 0 && _items.All(i => i.Validity == InquiryValidity.Valid);
+    }
+
+    private void GoConsent()
+    {
+        ErrorMessage = null;
+        if (string.IsNullOrWhiteSpace(_mobile) || _mobile.Length != 11 || !_mobile.StartsWith("09"))
+        {
+            ErrorMessage = "شماره موبایل الزامی و باید ۱۱ رقم با ۰۹ باشد.";
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(_nationalId) && _nationalId.Length != 10)
+        {
+            ErrorMessage = "کد ملی باید ۱۰ رقم باشد.";
+            return;
+        }
+        if (_items.Count == 0)
+        {
+            ErrorMessage = "جدول استعلامات خالی است.";
+            return;
+        }
+        RecalcPayable();
+        _phase = Phase.Consent;
+    }
+
+    private async Task ConfirmAndPay()
+    {
+        ErrorMessage = null;
+        RecalcPayable();
+        _result.NationalId = _nationalId;
+        _result.BirthDate = _birthDate;
+        _result.Mobile = _mobile;
+
+        // همه معتبر → بدون درگاه و بدون اجرای API
+        if (_allValid)
+        {
+            _result.PaymentSkipped = true;
+            _result.Runs = _items.Select(i => new InquiryRunResult
+            {
+                Code = i.Code, Title = i.Title, Status = "معتبر", Percent = 100,
+                Result = i.PreviousResult ?? "معتبر", Success = true
+            }).ToList();
+            _phase = Phase.Running;
+            _runFinished = true;
+            _overallPct = 100;
+            return;
+        }
+
+        if (_payable <= 0)
+        {
+            _result.PaymentSkipped = true;
+            await StartRunningAsync();
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(PaymentGatewayUrl))
+        {
+            ErrorMessage = "آدرس درگاه پرداخت مشخص نیست.";
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("localStorage.setItem", "rahkar.pcc.nid", _nationalId);
+            await JS.InvokeVoidAsync("localStorage.setItem", "rahkar.pcc.birth", _birthDate);
+            await JS.InvokeVoidAsync("localStorage.setItem", "rahkar.pcc.mobile", _mobile);
+        }
+        catch { }
+
+        var returnUrl = string.IsNullOrWhiteSpace(ReturnUrl)
+            ? Nav.ToBaseRelativePath(Nav.Uri)
+            : ReturnUrl!;
+        var qIndex = returnUrl.IndexOf('?');
+        if (qIndex >= 0) returnUrl = returnUrl[..qIndex];
+
+        var gw = PaymentGatewayUrl.TrimStart('/');
+        Nav.NavigateTo(
+            $"{gw}?amount={_payable}" +
+            $"&title={Uri.EscapeDataString("هزینه استعلامات اعتبارسنجی")}" +
+            $"&returnUrl={Uri.EscapeDataString(returnUrl)}");
+    }
+
+    private async Task StartRunningAsync()
+    {
+        try
+        {
+            var n = await JS.InvokeAsync<string?>("localStorage.getItem", "rahkar.pcc.nid");
+            var b = await JS.InvokeAsync<string?>("localStorage.getItem", "rahkar.pcc.birth");
+            var m = await JS.InvokeAsync<string?>("localStorage.getItem", "rahkar.pcc.mobile");
+            if (!string.IsNullOrEmpty(n)) _nationalId = n;
+            if (!string.IsNullOrEmpty(b)) _birthDate = b;
+            if (!string.IsNullOrEmpty(m)) _mobile = m;
+        }
+        catch { }
+
+        _phase = Phase.Running;
+        _runs = _items.Select(i => new InquiryRunResult
+        {
+            Code = i.Code,
+            Title = i.Title,
+            Status = i.Validity == InquiryValidity.Valid ? "ردشده-معتبر" : "صف",
+            Percent = i.Validity == InquiryValidity.Valid ? 100 : 0,
+            Result = i.Validity == InquiryValidity.Valid ? (i.PreviousResult ?? "معتبر قبلی") : "—",
+            Success = i.Validity == InquiryValidity.Valid
+        }).ToList();
+        StateHasChanged();
+
+        var toRun = _items.Select((item, idx) => (item, idx)).Where(x => x.item.NeedsAction).ToList();
+        if (toRun.Count == 0)
+        {
+            _overallPct = 100;
+            _result.Runs = _runs;
+            _phase = Phase.Running; _runFinished = true;
+            return;
+        }
+
+        for (var i = 0; i < toRun.Count; i++)
+        {
+            var (item, idx) = toRun[i];
+            _currentTitle = item.Title;
+            _currentPct = 0;
+            _runs[idx].Status = "اجرا";
+            StateHasChanged();
+
+            var progress = new Progress<int>(p =>
+            {
+                _currentPct = p;
+                _runs[idx].Percent = p;
+                _overallPct = (int)(((i + p / 100.0) / toRun.Count) * 100);
+                InvokeAsync(StateHasChanged);
+            });
+
+            var (ok, msg) = await InquiryRunner.RunAsync(item, _nationalId, _birthDate, _mobile, progress);
+            _runs[idx].Success = ok;
+            _runs[idx].Status = ok ? "انجام" : "خطا";
+            _runs[idx].Result = msg;
+            _runs[idx].Percent = 100;
+            _currentPct = 100;
+            _overallPct = (int)(((i + 1.0) / toRun.Count) * 100);
+            item.Validity = ok ? InquiryValidity.Valid : InquiryValidity.Failed;
+            item.PreviousResult = msg;
+            if (ok) item.CompletedAt = DateTime.UtcNow;
+            StateHasChanged();
+            await Task.Delay(150);
+        }
+
+        _result.NationalId = _nationalId;
+        _result.BirthDate = _birthDate;
+        _result.Mobile = _mobile;
+        _result.Runs = _runs;
+        _allValid = _items.All(i => i.Validity == InquiryValidity.Valid);
+        _phase = Phase.Running; _runFinished = true;
+    }
+
+    private async Task RetryRun()
+    {
+        _runFinished = false;
+        _overallPct = 0;
+        _currentPct = 0;
+        // فقط ناموفق‌ها دوباره NeedsAction دارند
+        foreach (var item in _items.Where(i => i.Validity != InquiryValidity.Valid))
+            item.Validity = InquiryValidity.NotDone;
+        await StartRunningAsync();
+    }
+
+    private async Task Finish()
+    {
+        if (!_result.AllSucceeded) return;
+        await OnCompleted.InvokeAsync(_result);
+    }
+
+    private void OnBirthInput(ChangeEventArgs e) => _birthDate = e.Value?.ToString() ?? string.Empty;
+
+    private static InquiryDefinitionItem Clone(InquiryDefinitionItem x) => new()
+    {
+        Code = x.Code, Title = x.Title, Source = x.Source, CostRial = x.CostRial,
+        Validity = x.Validity, PreviousResult = x.PreviousResult, CompletedAt = x.CompletedAt, ApiKind = x.ApiKind
+    };
+
+    private static string Digits(ChangeEventArgs e, int max)
+    {
+        var v = new string((e.Value?.ToString() ?? "").Where(char.IsDigit).ToArray());
+        return v.Length > max ? v[..max] : v;
+    }
+
+    private static string RowClass(InquiryValidity v) => v switch
+    {
+        InquiryValidity.Valid => "table-success",
+        InquiryValidity.Expired => "table-warning",
+        InquiryValidity.Failed => "table-danger",
+        _ => ""
+    };
+    private static string BadgeClass(InquiryValidity v) => v switch
+    {
+        InquiryValidity.Valid => "bg-success",
+        InquiryValidity.Expired => "bg-warning text-dark",
+        InquiryValidity.Failed => "bg-danger",
+        _ => "bg-secondary"
+    };
+}

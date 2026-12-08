@@ -1,0 +1,39 @@
+@page "/messages"
+@layout SharedLayout
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<h5 class="mb-3">پیام‌ها و اعلان‌ها</h5>
+<div class="wf-card">
+    <ul class="list-group list-group-flush">
+        @foreach (var m in Items.ToList())
+        {
+            <li class="list-group-item d-flex justify-content-between align-items-start @(m.Unread?"list-group-item-warning":"")">
+                <div>
+                    <div class="fw-semibold">@m.Title</div>
+                    <div class="small text-muted">@m.Body</div>
+                    <div class="small text-secondary mt-1">@m.Date</div>
+                </div>
+                <button class="btn btn-sm btn-outline-danger" title="حذف" @onclick="() => Items.Remove(m)">🗑</button>
+            </li>
+        }
+    </ul>
+    @if (Items.Count == 0)
+    {
+        <div class="text-center text-muted py-4">پیامی وجود ندارد</div>
+    }
+</div>
+
+@code {
+    private class Msg { public string Title { get; set; } = ""; public string Body { get; set; } = ""; public string Date { get; set; } = ""; public bool Unread { get; set; } }
+    private List<Msg> Items = new()
+    {
+        new() { Title = "یک روز مانده به موعد بازپرداخت", Body = "لطفاً نسبت به پرداخت قسط اقدام نمایید.", Date = "1403/12/16", Unread = true },
+        new() { Title = "درخواست شما ثبت شد", Body = "درخواست در صف بررسی قرار گرفت.", Date = "1403/12/10", Unread = false },
+        new() { Title = "نتیجه اعتبارسنجی", Body = "اعتبارسنجی با موفقیت انجام شد.", Date = "1403/12/09", Unread = false },
+    };
+    protected override void OnInitialized()
+    {
+        if (!Auth.IsAuthenticated) Nav.NavigateTo("login");
+    }
+}

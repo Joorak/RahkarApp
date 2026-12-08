@@ -1,0 +1,58 @@
+@* ویزارد N مرحله‌ای قابل استفاده مجدد — RTL با دایره و خط *@
+
+<div class="wz-wrap">
+    <div class="wz-track">
+        @for (var i = Steps.Count; i >= 1; i--)
+        {
+            var s = i;
+            var state = s < Current ? "done" : s == Current ? "active" : "wait";
+            <div class="wz-node @state" title="@Steps[s - 1]">
+                <span class="wz-num">@s</span>
+            </div>
+            @if (s > 1)
+            {
+                <div class="wz-line @(s - 1 < Current ? "done" : "")"></div>
+            }
+        }
+    </div>
+    <div class="wz-labels">
+        @for (var i = Steps.Count - 1; i >= 0; i--)
+        {
+            <span class="wz-label @(i + 1 == Current ? "active" : i + 1 < Current ? "done" : "")">@Steps[i]</span>
+        }
+    </div>
+</div>
+
+<style>
+    .wz-wrap { margin: .75rem 0 1.25rem; }
+    .wz-track {
+        display: flex; flex-direction: row-reverse; align-items: center;
+        justify-content: space-between;
+    }
+    .wz-node {
+        width: 34px; height: 34px; border-radius: 50%;
+        display: flex; align-items: center; justify-content: center;
+        border: 2px solid #d1d5db; background: #fff; color: #9ca3af;
+        font-weight: 700; flex-shrink: 0; z-index: 1;
+    }
+    .wz-node.done { border-color: #10b981; color: #10b981; }
+    .wz-node.active { border-color: #111827; color: #111827; }
+    .wz-line { flex: 1; height: 3px; background: #e5e7eb; margin: 0 4px; }
+    .wz-line.done { background: #10b981; }
+    .wz-labels {
+        display: flex; flex-direction: row-reverse; justify-content: space-between;
+        margin-top: .4rem; font-size: .72rem; color: #9ca3af;
+    }
+    .wz-label.active { color: #111; font-weight: 700; }
+    .wz-label.done { color: #10b981; }
+    @@media (max-width: 576px) {
+        .wz-node { width: 28px; height: 28px; font-size: .8rem; }
+        .wz-labels { font-size: .65rem; }
+    }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<string> Steps { get; set; } = Array.Empty<string>();
+    /// <summary>مرحله جاری از ۱</summary>
+    [Parameter] public int Current { get; set; } = 1;
+}

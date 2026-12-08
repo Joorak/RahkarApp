@@ -1,0 +1,124 @@
+@inject NavigationManager Nav
+@inject AuthState Auth
+@inject CartService Cart
+
+<div class="pcard @(Selected ? "selected" : "")">
+    <div class="pcard-img" @onclick="OpenDetail">
+        @if (Product.ImageUrls.Length > 0)
+        {
+            <img class="img-main" src="@Product.ImageUrls[0]" alt="@Product.Title" />
+            @if (Product.ImageUrls.Length > 1)
+            {
+                <img class="img-hover" src="@Product.ImageUrls[1]" alt="" />
+            }
+        }
+        @if (Product.DiscountPercent > 0)
+        {
+            <span class="disc-badge">@Product.DiscountPercent٪</span>
+        }
+    </div>
+    <div class="pcard-body" @onclick="OpenDetail">
+        <div class="pcard-title">@Product.Title</div>
+        @if (!string.IsNullOrEmpty(Product.ModelYear))
+        {
+            <div class="pcard-meta">مدل @Product.ModelYear</div>
+        }
+        @if (!string.IsNullOrEmpty(Product.Color) && Product.Color != "—")
+        {
+            <div class="pcard-meta">@Product.Color</div>
+        }
+        <div class="pcard-price">
+            @if (Product.DiscountPercent > 0)
+            {
+                <div class="price-final">@FormatPrice(Product.FinalPriceToman)</div>
+                <div class="price-old">@FormatPrice(Product.PriceToman)</div>
+            }
+            else
+            {
+                <div class="price-final">@FormatPrice(Product.PriceToman)</div>
+            }
+        </div>
+    </div>
+    <div class="pcard-actions">
+        <button type="button" class="cart-btn" title="افزودن به سبد" @onclick="OnSelect" @onclick:stopPropagation="true">
+            <i class="fa-solid fa-cart-plus"></i>
+        </button>
+    </div>
+</div>
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="card-toast">@_msg</div>
+}
+
+<style>
+    .pcard {
+        background: #fff; border-radius: 16px; border: 1px solid #eee;
+        overflow: hidden; display: flex; flex-direction: column; height: 100%;
+        box-shadow: 0 2px 10px rgba(0,0,0,.04); position: relative;
+    }
+    .pcard.selected { outline: 2px solid #c8102e; }
+    .pcard-img {
+        position: relative; height: 150px; background: #f9fafb; cursor: pointer; overflow: hidden;
+    }
+    .pcard-img img {
+        width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0;
+        transition: opacity .25s ease;
+    }
+    .pcard-img .img-main { opacity: 1; }
+    .pcard-img .img-hover { opacity: 0; }
+    .pcard-img:hover .img-main { opacity: 0; }
+    .pcard-img:hover .img-hover { opacity: 1; }
+    .disc-badge {
+        position: absolute; top: 8px; right: 8px; z-index: 2;
+        background: #e11d48; color: #fff; font-size: .72rem; font-weight: 700;
+        border-radius: 8px; padding: .15rem .4rem;
+    }
+    .pcard-body { padding: .65rem .75rem .35rem; text-align: center; cursor: pointer; flex: 1; }
+    .pcard-title { color: #e11d48; font-weight: 700; font-size: .88rem; margin-bottom: .3rem; line-height: 1.35; }
+    .pcard-meta { color: #0f766e; font-size: .78rem; }
+    .pcard-price { margin-top: .35rem; }
+    .price-final { font-weight: 700; color: #111; font-size: .9rem; }
+    .price-old { text-decoration: line-through; color: #9ca3af; font-size: .75rem; }
+    .pcard-actions {
+        display: flex; justify-content: flex-start; padding: .35rem .55rem .55rem;
+    }
+    .cart-btn {
+        width: 34px; height: 34px; border: none; border-radius: 10px;
+        background: #f43f5e; color: #fff; display: inline-flex;
+        align-items: center; justify-content: center; cursor: pointer;
+    }
+    .cart-btn:hover { background: #e11d48; }
+    .card-toast {
+        position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%);
+        background: #111; color: #fff; padding: .55rem 1rem; border-radius: 999px;
+        font-size: .8rem; z-index: 80;
+    }
+</style>
+
+@code {
+    [Parameter, EditorRequired] public ProductItem Product { get; set; } = default!;
+    [Parameter] public bool Selectable { get; set; } = true;
+    [Parameter] public bool Selected { get; set; }
+    [Parameter] public EventCallback<ProductItem> SelectedChanged { get; set; }
+    [Parameter] public bool RequireLoginForCart { get; set; } = false; // دیگر برای افزودن به سبد استفاده نمی‌شود
+
+    private string? _msg;
+
+    private void OpenDetail() => Nav.NavigateTo($"product/{Product.Id}");
+
+    private async Task OnSelect()
+    {
+        // افزودن به سبد بدون لاگین؛ ماندگاری در localStorage
+        Cart.Add(Product);
+        await SelectedChanged.InvokeAsync(Product);
+        _msg = "به سبد خرید اضافه شد";
+        StateHasChanged();
+        await Task.Delay(1200);
+        _msg = null;
+        StateHasChanged();
+    }
+
+    private static string FormatPrice(long t) => t >= 1_000_000_000
+        ? $"{t / 1_000_000_000.0:0.##} میلیارد تومان"
+        : t >= 1_000_000 ? $"{t / 1_000_000.0:0.##} میلیون تومان" : $"{t:N0} تومان";
+}

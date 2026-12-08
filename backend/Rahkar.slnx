@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Rahkar.Api/Rahkar.Api.csproj" />
+    <Project Path="src/Rahkar.Application/Rahkar.Application.csproj" />
+    <Project Path="src/Rahkar.Domain/Rahkar.Domain.csproj" />
+    <Project Path="src/Rahkar.Infrastructure/Rahkar.Infrastructure.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,178 @@
+@inject ProductCatalog Catalog
+@inject RahkarApiClient Api
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="filters">
+    <input class="form-control form-control-sm" placeholder="جستجو..." @bind="Search" @bind:event="oninput" @bind:after="Reload" />
+    <select class="form-select form-select-sm" @bind="Sort" @bind:after="Reload">
+        <option value="title">مرتب‌سازی: عنوان</option>
+        <option value="price_asc">ارزان‌ترین</option>
+        <option value="price_desc">گران‌ترین</option>
+        <option value="year_desc">جدیدترین مدل</option>
+    </select>
+</div>
+
+@if (_filterDefs.Count > 0)
+{
+    <div class="attr-filters mb-2">
+        @foreach (var d in _filterDefs)
+        {
+            <div class="attr-filter-item">
+                <label class="small text-muted">@d.Title</label>
+                <input class="form-control form-control-sm" placeholder="@d.Title"
+                       value="@GetFilter(d.Code)"
+                       @oninput="e => SetFilter(d.Code, e.Value?.ToString())" />
+            </div>
+        }
+        <button class="btn btn-sm btn-outline-secondary align-self-end" @onclick="Reload">اعمال فیلتر</button>
+    </div>
+}
+
+<div class="pgrid">
+    @foreach (var p in _items)
+    {
+        <ProductCard Product="p" Selectable="Selectable"
+                     Selected="@(SelectedId == p.Id)"
+                     SelectedChanged="OnSelected"
+                     RequireLoginForCart="true" />
+    }
+</div>
+@if (_loading) { <div class="text-center text-muted py-3 small">بارگذاری...</div> }
+@if (!_loading && _items.Count == 0) { <div class="text-center text-muted py-4">کالایی یافت نشد</div> }
+<div @ref="_sentinel" class="sentinel"></div>
+
+<style>
+    .filters { display: flex; gap: .5rem; margin-bottom: .75rem; flex-wrap: wrap; }
+    .filters > * { flex: 1; min-width: 140px; }
+    .attr-filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
+    .attr-filter-item { min-width: 120px; flex: 1; }
+    .pgrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+        gap: .75rem;
+    }
+    @@media (min-width: 768px) {
+        .pgrid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1rem; }
+    }
+    .sentinel { height: 1px; }
+</style>
+
+@code {
+    [Parameter] public string? CategoryCode { get; set; }
+    [Parameter] public Guid? CategoryId { get; set; }
+    [Parameter] public bool Selectable { get; set; }
+    [Parameter] public Guid? SelectedId { get; set; }
+    [Parameter] public EventCallback<ProductItem> OnProductSelected { get; set; }
+    [Parameter] public bool UseApi { get; set; } = true;
+
+    private readonly List<ProductItem> _items = new();
+    private readonly Dictionary<string, string> _filters = new();
+    private List<AttributeDefinitionDto> _filterDefs = new();
+    private string Search = "", Sort = "title";
+    private int _skip, _total;
+    private const int PageSize = 12;
+    private bool _loading, _allLoaded;
+    private ElementReference _sentinel;
+    private DotNetObjectReference<ProductInfiniteGrid>? _dotNet;
+    private bool _obsAttached;
+
+    private void OpenDetail(ProductItem p) => Navigation.NavigateTo($"product/{p.Id}");
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadFilterDefs();
+        await Reload();
+    }
+
+    private async Task LoadFilterDefs()
+    {
+        try { _filterDefs = await Api.GetProductAttributesAsync(CategoryId, filterableOnly: true) ?? new(); }
+        catch { _filterDefs = new(); }
+    }
+
+    private string GetFilter(string code) => _filters.TryGetValue(code, out var v) ? v : "";
+    private void SetFilter(string code, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) _filters.Remove(code);
+        else _filters[code] = value!;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_obsAttached || _allLoaded) return;
+        _dotNet ??= DotNetObjectReference.Create(this);
+        try
+        {
+            await JS.InvokeVoidAsync("rahkarObserve", _sentinel, _dotNet);
+            _obsAttached = true;
+        }
+        catch { }
+    }
+
+    private async Task Reload()
+    {
+        _skip = 0; _allLoaded = false; _items.Clear();
+        await LoadMore();
+    }
+
+    [JSInvokable]
+    public async Task LoadMore()
+    {
+        if (_loading || _allLoaded) return;
+        _loading = true;
+        try
+        {
+            if (UseApi)
+            {
+                var filterStr = _filters.Count == 0 ? null : string.Join("|", _filters.Select(kv => $"{kv.Key}:{kv.Value}"));
+                var result = await Api.GetProductsAsync(CategoryCode, CategoryId, Search, Sort, _skip, PageSize, filterStr);
+                if (result is not null)
+                {
+                    _total = result.Total;
+                    var batch = result.Items.Select(Map).ToList();
+                    if (batch.Count < PageSize || _skip + batch.Count >= _total) _allLoaded = true;
+                    _items.AddRange(batch);
+                    _skip += batch.Count;
+                }
+                else await LoadLocal();
+            }
+            else await LoadLocal();
+        }
+        catch { await LoadLocal(); }
+        finally
+        {
+            _loading = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private Task LoadLocal()
+    {
+        var batch = Catalog.Query(CategoryCode, Search, Sort, _skip, PageSize).ToList();
+        if (batch.Count < PageSize) _allLoaded = true;
+        _items.AddRange(batch);
+        _skip += batch.Count;
+        return Task.CompletedTask;
+    }
+
+    private static ProductItem Map(ProductListItemDto d)
+    {
+        var imgs = string.IsNullOrEmpty(d.PrimaryImageUrl)
+            ? new[] { CategoryImages.UrlFor(d.CategoryCode) }
+            : new[] { d.PrimaryImageUrl };
+        var toman = (long)((d.Price ?? 0) / 10);
+        var disc = d.IsAmazing ? 12 : 0;
+        return new ProductItem(d.Id, d.CategoryCode ?? "", d.Title, d.ModelYear?.ToString(), d.ColorName,
+            toman, imgs, d.ExternalUrl, d.Brand, d.IsAmazing, d.IsForYou, d.IsClearance, disc);
+    }
+
+    private async Task OnSelected(ProductItem p) => await OnProductSelected.InvokeAsync(p);
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("rahkarUnobserve", _sentinel); } catch { }
+        _dotNet?.Dispose();
+    }
+}

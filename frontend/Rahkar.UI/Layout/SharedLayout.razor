@@ -1,0 +1,207 @@
+@inherits LayoutComponentBase
+@inject AuthState Auth
+@inject RahkarApiClient Api
+@inject CartService Cart
+@inject NavigationManager Nav
+@implements IDisposable
+
+<link href="_content/Rahkar.UI/css/fonts.css" rel="stylesheet" />
+<link href="_content/Rahkar.UI/css/wireframe.css" rel="stylesheet" />
+<script src="_content/Rahkar.UI/js/rahkar.js"></script>
+<CartPersist />
+<AuthPersist />
+
+<header class="app-header">
+    <div class="app-header-inner">
+        <a href="" class="brand">راهکار</a>
+        <div class="header-actions">
+            <a href="cart" class="icon-btn" title="سبد خرید">
+                <i class="fa-solid fa-cart-shopping"></i>
+                @if (Cart.Count > 0)
+                {
+                    <span class="badge-dot">@Cart.Count</span>
+                }
+            </a>
+            @if (Auth.IsAuthenticated)
+            {
+                <div class="avatar-wrap">
+                    <button type="button" class="avatar-btn" @onclick="ToggleMenu" aria-label="منوی کاربر">
+                        <i class="fa-regular fa-user"></i>
+                        <i class="fa-solid fa-caret-down caret"></i>
+                    </button>
+                    @if (MenuOpen)
+                    {
+                        <div class="avatar-menu">
+                            <button type="button" class="menu-head" @onclick="GoDashboard" title="داشبورد مشتری">
+                                <span>@(Auth.DisplayName ?? Auth.Mobile ?? "کاربر")</span>
+                                <i class="fa-solid fa-chevron-left"></i>
+                            </button>
+                            <a class="menu-item" href="dashboard?tab=requests" @onclick="CloseMenu">
+                                <span>درخواست‌ها</span>
+                                <i class="fa-solid fa-bag-shopping"></i>
+                            </a>
+                            <a class="menu-item" href="messages" @onclick="CloseMenu">
+                                <span>پیام‌ها</span>
+                                <i class="fa-regular fa-envelope"></i>
+                            </a>
+                            <a class="menu-item" href="cart" @onclick="CloseMenu">
+                                <span>سبد خرید (@Cart.Count)</span>
+                                <i class="fa-solid fa-cart-shopping"></i>
+                            </a>
+                            <button type="button" class="menu-item danger" @onclick="Logout">
+                                <span>خروج از حساب کاربری</span>
+                                <i class="fa-solid fa-right-from-bracket"></i>
+                            </button>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <a class="login-link" href="login">ورود</a>
+            }
+        </div>
+    </div>
+</header>
+
+@if (MenuOpen)
+{
+    <div class="menu-backdrop" @onclick="CloseMenu"></div>
+}
+
+<main class="app-main">
+    @if (!Auth.IsHydrated)
+{
+    <div class="text-center text-muted py-5">در حال بارگذاری نشست…</div>
+}
+else
+{
+    @Body
+}
+</main>
+
+<footer class="app-footer-m">
+    <div class="footer-grid">
+        <div><strong>راهکار</strong><div class="muted">تسهیلات و خرید اعتباری</div></div>
+        <div class="muted">۰۲۱-۴۴۶۹۵۱۶۱</div>
+    </div>
+</footer>
+
+<style>
+    .app-header {
+        position: sticky; top: 0; z-index: 100;
+        background: #fff; border-bottom: 1px solid #eee;
+    }
+    .app-header-inner {
+        max-width: 1100px; margin: 0 auto;
+        display: flex; align-items: center; justify-content: space-between;
+        padding: .65rem 1rem;
+    }
+    .brand { font-weight: 800; color: #c8102e; text-decoration: none; font-size: 1.2rem; }
+    .header-actions { display: flex; align-items: center; gap: .55rem; }
+    .icon-btn {
+        position: relative; border: none; background: #f3f4f6;
+        width: 40px; height: 40px; border-radius: 12px;
+        display: inline-flex; align-items: center; justify-content: center;
+        color: #374151; text-decoration: none;
+    }
+    .badge-dot {
+        position: absolute; top: -2px; left: -2px;
+        background: #ef4444; color: #fff; font-size: .65rem;
+        border-radius: 999px; min-width: 16px; height: 16px;
+        display: flex; align-items: center; justify-content: center;
+        padding: 0 4px;
+    }
+    .avatar-wrap { position: relative; }
+    .avatar-btn {
+        display: inline-flex; align-items: center; gap: .35rem;
+        border: none; background: #fce7f3; color: #374151;
+        border-radius: 14px; padding: .4rem .65rem; cursor: pointer;
+    }
+    .avatar-btn .fa-user { font-size: 1.15rem; }
+    .avatar-btn .caret { font-size: .65rem; opacity: .7; }
+    .avatar-menu {
+        position: absolute; top: calc(100% + 8px); left: 0;
+        width: min(280px, 92vw); background: #fff;
+        border-radius: 14px; box-shadow: 0 12px 40px rgba(0,0,0,.12);
+        border: 1px solid #f3f4f6; overflow: hidden; z-index: 120;
+    }
+    .menu-head, .menu-item {
+        width: 100%; display: flex; align-items: center; justify-content: space-between;
+        padding: .85rem 1rem; border: none; background: #fff;
+        color: #374151; text-decoration: none; font-size: .95rem; cursor: pointer;
+        border-bottom: 1px solid #f3f4f6;
+    }
+    .menu-head { background: #f9fafb; font-weight: 700; }
+    .menu-item.danger { color: #b91c1c; }
+    .menu-backdrop { position: fixed; inset: 0; z-index: 90; }
+    .login-link {
+        background: #c8102e; color: #fff; text-decoration: none;
+        padding: .4rem .9rem; border-radius: 10px; font-size: .9rem;
+    }
+    .app-main {
+        max-width: 1100px; margin: 0 auto;
+        padding: 1rem; min-height: calc(100vh - 120px);
+    }
+    .app-footer-m {
+        border-top: 1px solid #eee; background: #fff;
+        padding: 1rem; font-size: .8rem; color: #6b7280;
+    }
+    .footer-grid {
+        max-width: 1100px; margin: 0 auto;
+        display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    }
+    .muted { color: #9ca3af; }
+</style>
+
+@code {
+    private bool MenuOpen;
+
+    protected override void OnInitialized()
+    {
+        Auth.Changed += OnAuthChanged;
+        Cart.Changed += OnCartChanged;
+    }
+
+    private void OnAuthChanged()
+    {
+        // پس از بازیابی نشست، توکن را به HttpClient بده
+        if (Auth.IsAuthenticated && !string.IsNullOrEmpty(Auth.Token))
+            Api.SetToken(Auth.Token);
+        else if (Auth.IsHydrated && !Auth.IsAuthenticated)
+            Api.SetToken(null);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnCartChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void ToggleMenu() => MenuOpen = !MenuOpen;
+    private void CloseMenu() => MenuOpen = false;
+    private void GoDashboard() { MenuOpen = false; Nav.NavigateTo("dashboard"); }
+
+    private void Logout()
+    {
+        MenuOpen = false;
+        Auth.Clear();
+        Api.SetToken(null);
+        // پاک‌سازی صریح storage
+        _ = ClearStorageAsync();
+        Nav.NavigateTo("login");
+    }
+
+    private async Task ClearStorageAsync()
+    {
+        try
+        {
+            // از طریق AuthPersist هم پاک می‌شود؛ اینجا احتیاطاً
+            await Task.CompletedTask;
+        }
+        catch { }
+    }
+
+    public void Dispose()
+    {
+        Auth.Changed -= OnAuthChanged;
+        Cart.Changed -= OnCartChanged;
+    }
+}

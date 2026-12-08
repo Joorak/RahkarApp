@@ -1,0 +1,342 @@
+@*
+  ورود با OTP.
+  - تأیید فقط وقتی دقیقاً ۶ رقم وارد شد (نه رقم‌به‌رقم)
+  - تایمر روبه‌روی «مرا به خاطر بسپار»
+  - کد اشتباه: بدون فریز؛ ریست کنترل OTP
+*@
+@page "/login"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+@implements IDisposable
+
+<div class="login-page">
+    @if (!string.IsNullOrEmpty(Message))
+    {
+        <div class="alert @(Ok ? "alert-success" : "alert-danger") py-2">@Message</div>
+    }
+
+    @if (!OtpSent)
+    {
+        <div class="login-bar">
+            <button type="button" class="action-btn" disabled="@Busy" @onclick="TrySendOtp" title="ارسال کد" aria-label="ارسال کد">
+                <i class="fa-solid fa-arrow-left"></i>
+            </button>
+            <input class="mobile-input" value="@Mobile" maxlength="11" inputmode="numeric"
+                   placeholder="شماره موبایل خود را وارد کنید"
+                   @oninput="OnMobileInput" @onkeydown="OnMobileKey" />
+        </div>
+        <p class="hint">شماره موبایل ۱۱ رقمی با ۰۹ شروع شود.</p>
+        @if (Busy) { <div class="text-center text-muted small">در حال ارسال کد...</div> }
+    }
+    else
+    {
+        <div class="text-center mb-2">
+            <div class="text-muted small" dir="ltr">@Mobile</div>
+            <div class="fw-semibold mt-1">کد پیامک‌شده را وارد کنید</div>
+        </div>
+
+        <div class="otp-wrap" dir="ltr">
+            <OtpInput @key="_otpResetKey"
+                      Value="@Otp"
+                      ValueChanged="OnOtpChanged"
+                      Digits="6"
+                      Type="OtpInputType.Number" />
+        </div>
+
+        @* یک ردیف: تایمر سمت چپ · مرا به خاطر بسپار سمت راست *@
+        <div class="otp-actions-row">
+            <div class="timer-slot">
+                @if (_remainingSec > 0)
+                {
+                    <span class="timer" dir="ltr">@_timerText</span>
+                }
+                else
+                {
+                    <button type="button" class="link-btn" disabled="@Busy" @onclick="ResendOtp">ارسال مجدد کد تأیید</button>
+                }
+            </div>
+            <label class="remember-label">
+                <input type="checkbox" @bind="Remember" />
+                <span>مرا به خاطر بسپار</span>
+            </label>
+        </div>
+
+        <div class="change-mobile-row">
+            <button type="button" class="link-btn" @onclick="Reset">تغییر شماره موبایل</button>
+        </div>
+
+        @if (Busy) { <div class="text-center text-muted small mb-2">در حال ورود...</div> }
+
+        <div class="login-actions">
+            <button type="button" class="btn btn-danger px-5" disabled="@Busy" @onclick="Verify">ورود</button>
+        </div>
+    }
+</div>
+
+<style>
+    .login-page { max-width: 440px; margin: 2rem auto; padding: 0 .75rem; }
+    .login-bar {
+        display: flex; align-items: stretch; flex-direction: row-reverse;
+        border: 1px solid #e5e7eb; border-radius: 14px; overflow: hidden; background: #f9fafb;
+    }
+    .action-btn {
+        width: 52px; border: none; background: #fff; color: #e11d48;
+        border-right: 1px solid #e5e7eb; font-size: 1.15rem; cursor: pointer;
+    }
+    .action-btn:disabled { opacity: .5; }
+    .mobile-input {
+        flex: 1; border: none; background: transparent; padding: .9rem .75rem;
+        text-align: right; font-size: 1rem; outline: none; min-width: 0;
+    }
+    .hint { text-align: center; color: #9ca3af; font-size: .8rem; margin-top: .75rem; }
+    .otp-wrap { display: flex; justify-content: center; margin: 1rem 0 .75rem; width: 100%; }
+
+    .otp-actions-row {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+        margin: 0 0 .5rem;
+        width: 100%;
+        direction: rtl;
+    }
+    .timer-slot {
+        order: 2; /* در RTL به سمت چپ می‌رود */
+        display: flex;
+        align-items: center;
+        min-height: 1.5rem;
+    }
+    .timer {
+        font-variant-numeric: tabular-nums;
+        color: #6b7280;
+        font-size: .9rem;
+        direction: ltr;
+    }
+    .remember-label {
+        order: 1;
+        display: inline-flex;
+        flex-direction: row;
+        align-items: center;
+        gap: .45rem;
+        font-size: .9rem;
+        color: #374151;
+        cursor: pointer;
+        margin: 0;
+    }
+    .remember-label input[type="checkbox"] {
+        width: 1.1rem; height: 1.1rem; margin: 0; flex-shrink: 0;
+    }
+
+    .change-mobile-row {
+        display: flex; justify-content: flex-start; direction: rtl; margin-bottom: .75rem;
+    }
+    .login-actions { display: flex; justify-content: center; margin: .75rem 0 .5rem; }
+    .link-btn {
+        border: none; background: none; color: #6b7280; font-size: .85rem; cursor: pointer; padding: 0;
+    }
+    .link-btn:disabled { opacity: .5; }
+</style>
+
+@code {
+    /// <summary>مدت تایمر ارسال مجدد (ثانیه)</summary>
+    [Parameter] public int OtpResendSeconds { get; set; } = 120;
+
+    private string Mobile { get; set; } = "";
+    private string Otp { get; set; } = "";
+    private string? _lastSubmittedOtp;
+    private bool Remember, OtpSent, Busy, Ok;
+    private string? Message;
+    private int _remainingSec;
+    private int _otpResetKey;
+    private string _timerText => $"{_remainingSec / 60:0}:{_remainingSec % 60:00}";
+    private System.Threading.Timer? _timer;
+
+    public void Dispose() => _timer?.Dispose();
+
+    private void StartTimer()
+    {
+        _timer?.Dispose();
+        _remainingSec = OtpResendSeconds > 0 ? OtpResendSeconds : 120;
+        _timer = new System.Threading.Timer(_ =>
+        {
+            if (_remainingSec > 0)
+            {
+                _remainingSec--;
+                _ = InvokeAsync(StateHasChanged);
+            }
+        }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    private Task Reset()
+    {
+        OtpSent = false;
+        Otp = "";
+        _lastSubmittedOtp = null;
+        Message = null;
+        Busy = false;
+        _timer?.Dispose();
+        _remainingSec = 0;
+        _otpResetKey++;
+        return Task.CompletedTask;
+    }
+
+    private void OnMobileInput(ChangeEventArgs e)
+    {
+        var v = new string((e.Value?.ToString() ?? "").Where(char.IsDigit).ToArray());
+        if (v.Length > 11) v = v[..11];
+        Mobile = v;
+    }
+
+    private async Task OnMobileKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await TrySendOtp();
+    }
+
+    private static bool IsValidMobile(string? m)
+        => !string.IsNullOrEmpty(m) && m.Length == 11 && m.StartsWith("09") && m.All(char.IsDigit);
+
+    private async Task TrySendOtp()
+    {
+        Message = null;
+        if (!IsValidMobile(Mobile))
+        {
+            Ok = false;
+            Message = "شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.";
+            return;
+        }
+        if (Busy) return;
+        Busy = true;
+        StateHasChanged();
+        try
+        {
+            var (ok, msg) = await Api.SendOtpAsync(Mobile);
+            Ok = ok;
+            OtpSent = ok;
+            Message = ok ? "کد تأیید ارسال شد." : msg;
+            if (ok)
+            {
+                Otp = "";
+                _lastSubmittedOtp = null;
+                _otpResetKey++;
+                StartTimer();
+            }
+        }
+        catch (Exception ex)
+        {
+            Ok = false;
+            Message = ex.Message;
+        }
+        finally
+        {
+            Busy = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ResendOtp()
+    {
+        if (Busy || _remainingSec > 0) return;
+        Otp = "";
+        _lastSubmittedOtp = null;
+        Message = null;
+        _otpResetKey++;
+        Busy = true;
+        StateHasChanged();
+        try
+        {
+            var (ok, msg) = await Api.SendOtpAsync(Mobile);
+            Ok = ok;
+            Message = ok ? "کد تأیید مجدداً ارسال شد." : msg;
+            if (ok) StartTimer();
+        }
+        catch (Exception ex)
+        {
+            Ok = false;
+            Message = ex.Message;
+        }
+        finally
+        {
+            Busy = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>
+    /// فقط وقتی دقیقاً ۶ رقم شد Verify صدا زده می‌شود.
+    /// رقم‌های میانی هرگز به API ارسال نمی‌شوند.
+    /// </summary>
+    private async Task OnOtpChanged(string? value)
+    {
+        var digits = new string((value ?? "").Where(char.IsDigit).ToArray());
+        if (digits.Length > 6) digits = digits[..6];
+        Otp = digits;
+
+        // پاک کردن پیام خطای قبلی هنگام تایپ مجدد
+        if (digits.Length > 0 && digits.Length < 6 && !Ok && !string.IsNullOrEmpty(Message))
+        {
+            Message = null;
+            StateHasChanged();
+        }
+
+        if (Busy) return;
+        if (digits.Length != 6) return;
+        if (digits == _lastSubmittedOtp) return;
+
+        await Verify();
+    }
+
+    private async Task Verify()
+    {
+        if (Busy) return;
+
+        var code = new string((Otp ?? "").Where(char.IsDigit).ToArray());
+        if (code.Length != 6)
+        {
+            Ok = false;
+            Message = "کد تأیید ۶ رقمی را کامل وارد کنید.";
+            return;
+        }
+
+        Busy = true;
+        Message = null;
+        _lastSubmittedOtp = code;
+        StateHasChanged();
+
+        try
+        {
+            var (ok, token, msg) = await Api.VerifyOtpAsync(Mobile, code, Remember);
+            if (ok && !string.IsNullOrEmpty(token))
+            {
+                Ok = true;
+                Auth.SetSession(token, Mobile, Mobile, remember: Remember);
+                Api.SetToken(token);
+                _timer?.Dispose();
+                Nav.NavigateTo("");
+                return;
+            }
+
+            Ok = false;
+            Message = string.IsNullOrWhiteSpace(msg) ? "کد تأیید نادرست است." : msg;
+            // ریست کنترل OTP بدون فریز
+            Otp = "";
+            _lastSubmittedOtp = null;
+            _otpResetKey++;
+        }
+        catch (Exception ex)
+        {
+            Ok = false;
+            Message = ex.Message;
+            Otp = "";
+            _lastSubmittedOtp = null;
+            _otpResetKey++;
+        }
+        finally
+        {
+            Busy = false;
+            StateHasChanged();
+        }
+    }
+}

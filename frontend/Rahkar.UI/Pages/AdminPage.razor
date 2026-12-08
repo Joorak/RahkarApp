@@ -1,0 +1,84 @@
+@page "/admin"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<div class="container-fluid">
+    <h4 class="text-danger mb-3">پنل ادمین</h4>
+
+    <ul class="nav nav-tabs mb-3">
+        <li class="nav-item"><button class="nav-link @(Tab=="plans"?"active":"")" @onclick='() => Load("plans")'>طرح‌ها</button></li>
+        <li class="nav-item"><button class="nav-link @(Tab=="categories"?"active":"")" @onclick='() => Load("categories")'>گروه‌ها</button></li>
+    </ul>
+
+    <div class="card border-0 shadow-sm p-3">
+        @if (Loading)
+        {
+            <p class="text-muted mb-0">بارگذاری...</p>
+        }
+        else if (Tab == "plans" && Plans is not null)
+        {
+            <table class="table table-sm">
+                <thead><tr><th>کد</th><th>عنوان</th><th>نرخ</th><th>وضعیت</th></tr></thead>
+                <tbody>
+                    @foreach (var p in Plans)
+                    {
+                        <tr>
+                            <td dir="ltr">@p.Code</td>
+                            <td>@p.Title</td>
+                            <td>@(p.IsNegotiableRate ? "توافقی" : $"{p.InterestRate}%")</td>
+                            <td><span class="badge @(p.IsActive?"bg-success":"bg-secondary")">@(p.IsActive?"فعال":"غیرفعال")</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        else if (Tab == "categories" && Categories is not null)
+        {
+            <table class="table table-sm">
+                <thead><tr><th>کد</th><th>عنوان</th><th>وضعیت</th></tr></thead>
+                <tbody>
+                    @foreach (var c in Categories)
+                    {
+                        <tr>
+                            <td dir="ltr">@c.Code</td>
+                            <td>@c.Title</td>
+                            <td><span class="badge @(c.IsActive?"bg-success":"bg-secondary")">فعال</span></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+        else if (!string.IsNullOrEmpty(Error))
+        {
+            <div class="text-danger">@Error</div>
+        }
+    </div>
+</div>
+
+@code {
+    private string Tab = "plans";
+    private List<PlanDto>? Plans;
+    private List<CategoryDto>? Categories;
+    private bool Loading;
+    private string? Error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+        await Load("plans");
+    }
+
+    private async Task Load(string tab)
+    {
+        Tab = tab; Loading = true; Error = null;
+        try
+        {
+            if (tab == "plans") Plans = await Api.AdminPlansAsync();
+            else Categories = await Api.AdminCategoriesAsync();
+        }
+        catch (Exception ex) { Error = ex.Message; }
+        finally { Loading = false; }
+    }
+}

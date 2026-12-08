@@ -1,0 +1,47 @@
+@page "/payments"
+@layout SharedLayout
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<h5 class="mb-3">لیست پرداخت‌های موفق</h5>
+<div class="wf-card">
+    <div class="table-responsive">
+        <table class="table table-hover mb-0 wf-table">
+            <thead>
+                <tr>
+                    <th>شماره تسهیلات</th>
+                    <th>تاریخ پرداخت</th>
+                    <th>وضعیت</th>
+                    <th>مبلغ (ریال)</th>
+                    <th>کد پیگیری</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var p in Items)
+                {
+                    <tr>
+                        <td dir="ltr">@p.No</td>
+                        <td>@p.Date</td>
+                        <td><span class="badge bg-success">@p.Status</span></td>
+                        <td>@p.Amount.ToString("N0")</td>
+                        <td dir="ltr">@p.Track</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+@code {
+    private record Pay(string No, string Date, string Status, long Amount, string Track);
+    private List<Pay> Items = new()
+    {
+        new("14021202-003", "1403/11/16", "موفق", 74_500_000, "981234567"),
+        new("14021202-003", "1403/10/17", "موفق", 74_500_000, "981234566"),
+        new("14021202-003", "1403/09/18", "موفق", 74_500_000, "981234565"),
+    };
+    protected override void OnInitialized()
+    {
+        if (!Auth.IsAuthenticated) Nav.NavigateTo("login");
+    }
+}

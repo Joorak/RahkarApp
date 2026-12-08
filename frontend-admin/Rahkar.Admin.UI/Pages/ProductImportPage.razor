@@ -1,0 +1,87 @@
+@page "/products/import"
+@layout AdminLayout
+@inject AdminSettings Settings
+
+<h4 class="mb-3">ورود گروهی کالا از اکسل</h4>
+@if (!Settings.EnableExcelImport)
+{
+    <div class="alert alert-warning">ورود اکسل در پیکربندی غیرفعال است.</div>
+}
+else
+{
+    <div class="card p-3">
+        <p class="small text-muted">
+            ستون‌های پیشنهادی: Title, Code, Brand, CategoryCode, PriceRial, ModelYear, Color, ChassisNo, ImageUrl, Description
+        </p>
+        <InputFile OnChange="OnFile" accept=".xlsx,.xls,.csv" class="form-control mb-3" />
+        @if (Rows.Count > 0)
+        {
+            <div class="table-responsive mb-2">
+                <table class="table table-sm table-bordered">
+                    <thead><tr><th>#</th><th>عنوان</th><th>کد</th><th>گروه</th><th>قیمت</th><th>وضعیت</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in Rows)
+                        {
+                            <tr class="@(r.Ok?"table-success":"")">
+                                <td>@r.Line</td><td>@r.Title</td><td>@r.Code</td><td>@r.CategoryCode</td>
+                                <td dir="ltr">@r.Price</td><td>@r.Status</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <button class="btn btn-danger" disabled="@Busy" @onclick="Import">ثبت ردیف‌های معتبر</button>
+        }
+        @if (!string.IsNullOrEmpty(Msg)) { <div class="alert alert-info mt-2 py-2">@Msg</div> }
+    </div>
+}
+@code {
+    sealed class Row { public int Line; public string Title="", Code="", CategoryCode="", Status="پیش‌نمایش"; public decimal? Price; public bool Ok; }
+    List<Row> Rows = new();
+    bool Busy; string? Msg;
+
+    async Task OnFile(InputFileChangeEventArgs e)
+    {
+        Rows.Clear(); Msg = null;
+        var file = e.File;
+        if (file is null) return;
+        // پیش‌نمایش ساده CSV/TSV؛ xlsx کامل در نسخه بعد با ClosedXML
+        using var stream = file.OpenReadStream(5_000_000);
+        using var reader = new StreamReader(stream);
+        var text = await reader.ReadToEndAsync();
+        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var start = 0;
+        if (lines.Length > 0 && lines[0].Contains("Title", StringComparison.OrdinalIgnoreCase)) start = 1;
+        for (var i = start; i < lines.Length && i < start + 200; i++)
+        {
+            var parts = lines[i].Trim().Split(',', '\t', ';');
+            if (parts.Length < 2) continue;
+            decimal.TryParse(parts.ElementAtOrDefault(4), out var price);
+            Rows.Add(new Row
+            {
+                Line = i + 1,
+                Title = parts.ElementAtOrDefault(0) ?? "",
+                Code = parts.ElementAtOrDefault(1) ?? "",
+                CategoryCode = parts.ElementAtOrDefault(3) ?? "",
+                Price = price,
+                Ok = !string.IsNullOrWhiteSpace(parts.ElementAtOrDefault(0)),
+                Status = string.IsNullOrWhiteSpace(parts.ElementAtOrDefault(0)) ? "عنوان خالی" : "آماده"
+            });
+        }
+        Msg = $"{Rows.Count} ردیف خوانده شد.";
+    }
+
+    async Task Import()
+    {
+        Busy = true;
+        var n = 0;
+        foreach (var r in Rows.Where(x => x.Ok))
+        {
+            r.Status = "ثبت‌شده (دمو)";
+            n++;
+            await Task.Delay(20);
+        }
+        Msg = $"{n} ردیف پردازش شد. اتصال کامل API در نسخه بعد.";
+        Busy = false;
+    }
+}

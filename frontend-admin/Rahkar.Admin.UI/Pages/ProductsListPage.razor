@@ -1,0 +1,34 @@
+@page "/products"
+@layout AdminLayout
+@inject AdminApiClient Api
+
+<h4 class="mb-3">فهرست کالاها</h4>
+@if (!string.IsNullOrEmpty(Error)) { <div class="alert alert-danger">@Error</div> }
+<div class="table-responsive bg-white border rounded">
+    <table class="table table-sm mb-0">
+        <thead class="table-light"><tr><th>عنوان</th><th>کد</th><th>برند</th><th>قیمت</th><th>گروه</th></tr></thead>
+        <tbody>
+            @if (Items is null) { <tr><td colspan="5" class="text-muted">در حال بارگذاری...</td></tr> }
+            else if (Items.Count == 0) { <tr><td colspan="5">کالایی نیست</td></tr> }
+            else foreach (var p in Items)
+            {
+                <tr>
+                    <td>@p.Title</td>
+                    <td dir="ltr">@p.Code</td>
+                    <td>@p.Brand</td>
+                    <td dir="ltr">@p.Price?.ToString("N0")</td>
+                    <td>@p.CategoryCode</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+@code {
+    List<ProductAdminDto>? Items;
+    string? Error;
+    protected override async Task OnInitializedAsync()
+    {
+        try { Items = await Api.GetProductsAsync() ?? new(); }
+        catch (Exception ex) { Error = ex.Message; Items = new(); }
+    }
+}

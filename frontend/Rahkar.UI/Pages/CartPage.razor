@@ -1,0 +1,52 @@
+@page "/cart"
+@layout SharedLayout
+@inject CartService Cart
+@inject AuthState Auth
+@inject NavigationManager Nav
+@implements IDisposable
+
+<h5 class="mb-3">سبد خرید</h5>
+@if (Cart.Items.Count == 0)
+{
+    <div class="text-center text-muted py-5">سبد خرید خالی است.</div>
+}
+else
+{
+    <div class="list-group mb-3">
+        @foreach (var (p, qty) in Cart.Items)
+        {
+            <div class="list-group-item d-flex justify-content-between align-items-center">
+                <div>
+                    <div class="fw-semibold">@p.Title</div>
+                    <small class="text-muted">@qty عدد</small>
+                </div>
+                <div class="fw-bold">@((p.PriceToman * qty).ToString("N0")) ت</div>
+            </div>
+        }
+    </div>
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <span>جمع</span>
+        <strong>@Cart.TotalToman.ToString("N0") تومان</strong>
+    </div>
+    <button class="btn btn-dark w-100 mb-2" @onclick="Checkout">ادامه پرداخت نقدی (شبیه‌سازی)</button>
+    <button class="btn btn-danger w-100" @onclick="Facility">استفاده از تسهیلات</button>
+}
+
+@code {
+    protected override void OnInitialized() => Cart.Changed += StateHasChanged;
+    public void Dispose() => Cart.Changed -= StateHasChanged;
+
+    private void Checkout()
+    {
+        // مبلغ به ریال (قیمت سبد تومان است)
+        var amountRial = (long)(Cart.TotalToman * 10);
+        if (amountRial <= 0)
+            return;
+        Nav.NavigateTo($"payment?amount={amountRial}");
+    }
+    private void Facility()
+    {
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+        Nav.NavigateTo("request/new?fromCart=1");
+    }
+}

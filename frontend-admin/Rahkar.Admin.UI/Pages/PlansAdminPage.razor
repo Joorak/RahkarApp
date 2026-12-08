@@ -1,0 +1,70 @@
+@page "/plans"
+@layout AdminLayout
+@inject AdminApiClient Api
+
+<h4 class="mb-3">تعریف طرح‌های تسهیلات</h4>
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="card p-3">
+            <h6>طرح جدید</h6>
+            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="Code" />
+            <input class="form-control mb-2" placeholder="عنوان" @bind="Title" />
+            <textarea class="form-control mb-2" rows="2" @bind="Description"></textarea>
+            <div class="row g-2 mb-2">
+                <div class="col-6"><input type="number" class="form-control" placeholder="نرخ %" @bind="Rate" /></div>
+                <div class="col-6"><input type="number" class="form-control" placeholder="سقف مبلغ" @bind="MaxAmount" /></div>
+                <div class="col-6"><input type="number" class="form-control" placeholder="حداقل اقساط" @bind="MinInst" /></div>
+                <div class="col-6"><input type="number" class="form-control" placeholder="حداکثر اقساط" @bind="MaxInst" /></div>
+            </div>
+            <input class="form-control mb-2" dir="ltr" placeholder="CAR-DOM,CAR-USED" @bind="Categories" />
+            <label class="small">قواعد احراز InquiryCode|Key|Op|Value|Type</label>
+            <textarea class="form-control mb-2" rows="4" dir="ltr" @bind="RulesText"></textarea>
+            <label class="small">تضامین نوع|تعداد|شرط</label>
+            <textarea class="form-control mb-2" rows="2" @bind="CollateralsText"></textarea>
+            <label class="small">مدارک عنوان|الزامی</label>
+            <textarea class="form-control mb-2" rows="2" @bind="DocsText"></textarea>
+            <button class="btn btn-danger" disabled="@Busy" @onclick="Save">ذخیره</button>
+            @if (!string.IsNullOrEmpty(Msg)) { <div class="small mt-2">@Msg</div> }
+        </div>
+    </div>
+    <div class="col-lg-7">
+        @foreach (var p in Items ?? new())
+        {
+            <div class="card p-3 mb-2">
+                <strong class="text-danger">@p.Title</strong>
+                <span class="badge bg-light text-dark border" dir="ltr">@p.Code</span>
+                <div class="small text-muted">@p.Description</div>
+                <div class="small">نرخ @(p.InterestRate)% · اقساط @p.MinInstallments–@p.MaxInstallments</div>
+            </div>
+        }
+    </div>
+</div>
+@code {
+    List<PlanDto>? Items;
+    string Code="", Title="", Description="", Categories="CAR-DOM";
+    string RulesText="CBI_FACILITIES|OverdueCount|<=|3|Number\nCREDIT_SCORE|Score|>=|B+|CreditGrade";
+    string CollateralsText="ضامن|2|رتبه B\nچک صیادی|1|";
+    string DocsText="کارت ملی|true\nشناسنامه|true";
+    decimal? Rate=23, MaxAmount; int? MinInst=12, MaxInst=36;
+    bool Busy; string? Msg;
+    protected override async Task OnInitializedAsync()
+    {
+        try { Items = await Api.GetPlansAsync() ?? Demo(); } catch { Items = Demo(); }
+    }
+    static List<PlanDto> Demo() => [
+        new(Guid.NewGuid(),"PLAN-A-USED","خودرو کارکرده","حداکثر ۳ معوق، B+",23,true,false,null,50,12,36,"۲ ضامن",null)
+    ];
+    async Task Save()
+    {
+        if (string.IsNullOrWhiteSpace(Title)) { Msg="عنوان الزامی"; return; }
+        Busy=true;
+        try {
+            var (ok,m)=await Api.CreatePlanAsync(new{code=Code,title=Title,description=Description,interestRate=Rate,maxAmount=MaxAmount,minInstallments=MinInst,maxInstallments=MaxInst,allowedCategoryCodes=Categories,eligibilityRulesText=RulesText,collateralsText=CollateralsText,documentsText=DocsText});
+            Msg=ok?"ذخیره شد":m;
+        } catch {
+            Items??=new();
+            Items.Insert(0,new(Guid.NewGuid(),Code,Title,Description,Rate,true,false,MaxAmount,null,MinInst,MaxInst,"قواعد",null));
+            Msg="در لیست محلی ذخیره شد";
+        } finally { Busy=false; }
+    }
+}

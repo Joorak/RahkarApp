@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Rahkar.BlazorServer/Rahkar.BlazorServer.csproj" />
+  <Project Path="Rahkar.BlazorWasm/Rahkar.BlazorWasm.csproj" />
+  <Project Path="Rahkar.UI/Rahkar.UI.csproj" />
+</Solution>

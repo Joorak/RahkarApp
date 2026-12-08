@@ -1,0 +1,136 @@
+@*
+  شبیه‌ساز درگاه پرداخت واقعی‌نما.
+  Query: amount (ریال), returnUrl, title
+  پس از پرداخت موفق با payment=ok&tracking=... به returnUrl برمی‌گردد.
+*@
+@page "/gateway/pay"
+@layout SharedLayout
+@inject NavigationManager Nav
+
+<div class="gw-wrap">
+    <div class="gw-card">
+        <div class="gw-brand">
+            <div class="gw-logo">R</div>
+            <div>
+                <div class="gw-title">درگاه پرداخت امن راهکار</div>
+                <div class="gw-sub">اتصال امن SSL · پذیرنده نمونه</div>
+            </div>
+        </div>
+
+        @if (_done)
+        {
+            <div class="text-center py-3">
+                <div class="fs-1 text-success mb-2">✓</div>
+                <h5 class="text-success">پرداخت موفق</h5>
+                <p class="mb-1">مبلغ: <strong>@_amount.ToString("N0")</strong> ریال</p>
+                <p class="mb-3">شماره پیگیری: <strong dir="ltr">@_tracking</strong></p>
+                <button class="btn btn-danger" @onclick="GoBack">بازگشت به درخواست</button>
+            </div>
+        }
+        else
+        {
+            <div class="amount-box mb-3">
+                <div class="small text-muted">مبلغ قابل پرداخت</div>
+                <div class="fs-4 fw-bold text-danger">@_amount.ToString("N0") <span class="fs-6">ریال</span></div>
+                @if (!string.IsNullOrEmpty(_payTitle))
+                {
+                    <div class="small text-muted mt-1">@_payTitle</div>
+                }
+            </div>
+
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <div class="alert alert-danger py-2">@_error</div>
+            }
+
+            <div class="mb-2">
+                <label class="form-label">شماره کارت</label>
+                <input class="form-control text-center" dir="ltr" maxlength="19"
+                       placeholder="6037-XXXX-XXXX-XXXX" @bind="_card" @bind:event="oninput" />
+            </div>
+            <div class="row g-2 mb-2">
+                <div class="col-6">
+                    <label class="form-label">ماه / سال</label>
+                    <input class="form-control text-center" dir="ltr" maxlength="5" placeholder="09/28" @bind="_exp" />
+                </div>
+                <div class="col-6">
+                    <label class="form-label">CVV2</label>
+                    <input class="form-control text-center" dir="ltr" maxlength="4" placeholder="***" @bind="_cvv" />
+                </div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label">رمز دوم (پویا)</label>
+                <input class="form-control text-center" dir="ltr" maxlength="8" placeholder="———" @bind="_pin" />
+            </div>
+
+            <button class="btn btn-danger w-100 mb-2" disabled="@_busy" @onclick="Pay">
+                @(_busy ? "در حال پردازش..." : "پرداخت")
+            </button>
+            <button class="btn btn-outline-secondary w-100" disabled="@_busy" @onclick="Cancel">انصراف</button>
+        }
+    </div>
+</div>
+
+<style>
+    .gw-wrap { max-width: 420px; margin: 1.5rem auto; padding: 0 .75rem; }
+    .gw-card {
+        background: #fff; border-radius: 16px; border: 1px solid #e5e7eb;
+        box-shadow: 0 12px 40px rgba(0,0,0,.08); padding: 1.25rem;
+    }
+    .gw-brand { display: flex; gap: .75rem; align-items: center; margin-bottom: 1rem; }
+    .gw-logo {
+        width: 44px; height: 44px; border-radius: 12px; background: linear-gradient(135deg,#be123c,#fb7185);
+        color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800;
+    }
+    .gw-title { font-weight: 800; }
+    .gw-sub { font-size: .75rem; color: #9ca3af; }
+    .amount-box { background: #fff1f2; border-radius: 12px; padding: .85rem 1rem; text-align: center; }
+</style>
+
+@code {
+    [SupplyParameterFromQuery(Name = "amount")] public long Amount { get; set; }
+    [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
+    [SupplyParameterFromQuery(Name = "title")] public string? Title { get; set; }
+
+    private long _amount;
+    private string? _payTitle, _returnUrl, _error, _tracking;
+    private string _card = "", _exp = "", _cvv = "", _pin = "";
+    private bool _busy, _done;
+
+    protected override void OnInitialized()
+    {
+        _amount = Amount > 0 ? Amount : 0;
+        _payTitle = Title;
+        _returnUrl = string.IsNullOrWhiteSpace(ReturnUrl) ? "request/new" : Uri.UnescapeDataString(ReturnUrl);
+    }
+
+    private async Task Pay()
+    {
+        _error = null;
+        var digits = new string((_card ?? "").Where(char.IsDigit).ToArray());
+        if (digits.Length < 16) { _error = "شماره کارت را کامل وارد کنید."; return; }
+        if (string.IsNullOrWhiteSpace(_exp) || _exp.Length < 4) { _error = "تاریخ انقضا نامعتبر است."; return; }
+        if (string.IsNullOrWhiteSpace(_cvv) || _cvv.Length < 3) { _error = "CVV2 نامعتبر است."; return; }
+        if (string.IsNullOrWhiteSpace(_pin) || _pin.Length < 4) { _error = "رمز دوم را وارد کنید."; return; }
+
+        _busy = true;
+        await Task.Delay(1200); // شبیه‌سازی پردازش بانک
+        _tracking = $"RK{DateTime.Now:yyMMddHHmmss}{Random.Shared.Next(100, 999)}";
+        _done = true;
+        _busy = false;
+    }
+
+    private void GoBack()
+    {
+        var url = _returnUrl ?? "";
+        var sep = url.Contains('?') ? "&" : "?";
+        Nav.NavigateTo($"{url}{sep}payment=ok&tracking={Uri.EscapeDataString(_tracking ?? "")}&amount={_amount}");
+    }
+
+    private void Cancel()
+    {
+        var url = _returnUrl ?? "";
+        var sep = url.Contains('?') ? "&" : "?";
+        Nav.NavigateTo($"{url}{sep}payment=cancel");
+    }
+}

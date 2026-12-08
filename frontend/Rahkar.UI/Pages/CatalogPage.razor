@@ -1,0 +1,110 @@
+@page "/catalog"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<div class="d-flex gap-2 mb-3 flex-wrap">
+    <Button Size="Size.Small" Color="@(Tab==0?Color.Danger:Color.Secondary)" Text="کالا" OnClick="() => Tab = 0" />
+    <Button Size="Size.Small" Color="@(Tab==1?Color.Danger:Color.Secondary)" Text="طرح اعتباری" OnClick="() => Tab = 1" />
+    <Button Size="Size.Small" Color="@(Tab==2?Color.Danger:Color.Secondary)" Text="تسهیلات سفارشی" OnClick="() => Tab = 2" />
+</div>
+
+@if (Tab == 0)
+{
+    <h5 class="mb-3">انتخاب گروه کالا</h5>
+    <div class="row g-3">
+        @if (Categories is null) { <Spinner Color="Color.Danger" /> }
+        else
+        {
+            @foreach (var c in Categories)
+            {
+                var id = c.Id;
+                <div class="col-6 col-md-4 col-lg-3">
+                    <Card IsShadow="@(SelectedCat==id)" class="h-100" style="@CardStyle(SelectedCat==id)"
+                          @onclick="() => SelectedCat = id">
+                        <HeaderTemplate>
+                            <img src="@CategoryImages.UrlFor(c.Code)" alt="@c.Title"
+                                 style="width:100%;height:140px;object-fit:cover;border-radius:6px 6px 0 0;display:block" />
+                        </HeaderTemplate>
+                        <BodyTemplate>
+                            <div class="text-center">
+                                <div class="fw-semibold">@c.Title</div>
+                                <Badge Color="Color.Secondary" class="mt-1">@c.Code</Badge>
+                            </div>
+                        </BodyTemplate>
+                    </Card>
+                </div>
+            }
+        }
+    </div>
+    <div class="mt-3 text-end">
+        <Button Color="Color.Danger" Text="ادامه و ثبت درخواست" IsDisabled="@(SelectedCat is null)" OnClick="StartRequest" />
+    </div>
+}
+else if (Tab == 1)
+{
+    <h5 class="mb-3">طرح‌های اعتباری</h5>
+    <div class="row g-3">
+        @if (Plans is null) { <Spinner /> }
+        else
+        {
+            @foreach (var p in Plans)
+            {
+                <div class="col-md-6 col-lg-3">
+                    <Card IsShadow="true" class="h-100">
+                        <BodyTemplate>
+                            <h6 class="text-danger">@p.Title</h6>
+                            <p class="small text-muted">@p.Description</p>
+                            <div class="d-flex flex-wrap gap-1 mb-2">
+                                <Badge Color="Color.Info">@(p.IsNegotiableRate ? "نرخ توافقی" : $"{p.InterestRate}%")</Badge>
+                                <Badge Color="Color.Secondary">@p.MinInstallments-@p.MaxInstallments قسط</Badge>
+                            </div>
+                            <div class="small mb-2">سقف: @(p.MaxAmount?.ToString("N0") ?? "—") ریال</div>
+                            <Button Size="Size.Small" Color="Color.Danger" Text="انتخاب" class="w-100" OnClick="StartRequest" />
+                        </BodyTemplate>
+                    </Card>
+                </div>
+            }
+        }
+    </div>
+}
+else
+{
+    <Card style="max-width:480px">
+        <BodyTemplate>
+            <h5 class="mb-3">تسهیلات سفارشی</h5>
+            <FloatingLabel TValue="long" @bind-Value="CustomAmount" DisplayText="مبلغ (ریال)" class="mb-3" style="direction:ltr" />
+            <FloatingLabel TValue="int" @bind-Value="CustomMonths" DisplayText="مدت (ماه)" class="mb-3" style="direction:ltr" />
+            <Alert Color="Color.Info">نرخ پس از بررسی اعلام می‌شود.</Alert>
+            <Button Color="Color.Danger" Text="ادامه" OnClick="StartRequest" />
+        </BodyTemplate>
+    </Card>
+}
+
+@code {
+    private int Tab;
+    private List<CategoryDto>? Categories;
+    private List<PlanDto>? Plans;
+    private Guid? SelectedCat;
+    private long CustomAmount = 500_000_000;
+    private int CustomMonths = 24;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Categories = await Api.GetCategoriesAsync() ?? new();
+        Plans = await Api.GetPlansAsync() ?? new();
+    }
+
+    private async Task StartRequest()
+    {
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+        if (Auth.PersonId is null) return;
+        var r = await Api.CreateRequestAsync(Auth.PersonId.Value);
+        if (r is not null) Nav.NavigateTo($"request/{r.Id}");
+    }
+
+    private static string CardStyle(bool selected) => selected
+        ? "cursor:pointer;outline:2px solid #c8102e"
+        : "cursor:pointer";
+}

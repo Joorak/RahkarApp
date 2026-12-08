@@ -1,0 +1,335 @@
+@*
+  ماشین‌حساب وام (PMT) — قابل استفاده مجدد
+  پارامترها:
+    InterestRate     — نرخ بهره اصلی (٪)؛ نرخ واقعی برای کارمزد = InterestRate + 10
+    DifferenceTitle  — عنوان مابه‌التفاوت دو نرخ (پیش‌فرض: کارمزد خدمات فین تک)
+*@
+
+<div class="lc-root">
+    <div class="lc-header">
+        <h5 class="lc-title mb-0">ماشین‌حساب وام</h5>
+        <span class="lc-badge">PMT</span>
+    </div>
+
+    <div class="row g-3">
+        @* —— ورودی‌ها —— *@
+        <div class="col-12 col-md-6">
+            <div class="lc-card">
+                <div class="lc-field">
+                    <div class="lc-field-label">
+                        <span>نرخ سود</span>
+                        <strong>@_rate.ToString("N0")٪</strong>
+                    </div>
+                    <input type="range" class="form-range" min="1" max="100" step="1"
+                           value="@_rate" @oninput="OnRate" />
+                    <div class="lc-hint">نرخ واقعی محاسبات کارمزد: <b>@RealRate.ToString("N0")٪</b> (نرخ اصلی + ۱۰)</div>
+                </div>
+
+                <div class="lc-field">
+                    <div class="lc-field-label">
+                        <span>مبلغ تسهیلات</span>
+                        <strong>@_amount.ToString("N0") تومان</strong>
+                    </div>
+                    <input type="range" class="form-range" min="@MinAmount" max="@MaxAmount" step="@AmountStep"
+                           value="@_amount" @oninput="OnAmount" />
+                </div>
+
+                <div class="lc-field">
+                    <div class="lc-field-label">
+                        <span>تعداد بازپرداخت</span>
+                        <strong>@_months قسط</strong>
+                    </div>
+                    <input type="range" class="form-range" min="@MinMonths" max="@MaxMonths" step="1"
+                           value="@_months" @oninput="OnMonths" />
+                </div>
+
+                <div class="lc-field">
+                    <div class="lc-field-label">
+                        <span>دوره تنفس</span>
+                        <strong>@_graceDays روز</strong>
+                    </div>
+                    <input type="range" class="form-range" min="0" max="@MaxGraceDays" step="5"
+                           value="@_graceDays" @oninput="OnGrace" />
+                </div>
+
+                <div class="lc-field mb-0">
+                    <div class="lc-field-label">
+                        <span>فاصله بین اقساط</span>
+                        <strong>@_interval ماه</strong>
+                    </div>
+                    <input type="range" class="form-range" min="1" max="@MaxInterval" step="1"
+                           value="@_interval" @oninput="OnInterval" />
+                </div>
+            </div>
+        </div>
+
+        @* —— نتایج —— *@
+        <div class="col-12 col-md-6">
+            <div class="lc-card">
+                <div class="lc-results-title">نتایج محاسبات</div>
+                <div class="lc-result">
+                    <span>مبلغ هر بازپرداخت</span>
+                    <strong>@_monthly.ToString("N0") تومان</strong>
+                </div>
+                <div class="lc-result">
+                    <span>مبلغ فرع تسهیلات</span>
+                    <strong>@_interest.ToString("N0") تومان</strong>
+                </div>
+                <div class="lc-result">
+                    <span>مبلغ اصل و فرع</span>
+                    <strong>@_total.ToString("N0") تومان</strong>
+                </div>
+                <div class="lc-result">
+                    <span>فرع تنفس</span>
+                    <strong>@_graceInterest.ToString("N0") تومان</strong>
+                </div>
+                <div class="lc-result lc-result-fee">
+                    <span>@DifferenceTitle</span>
+                    <strong>@_fee.ToString("N0") تومان</strong>
+                </div>
+
+                <button type="button" class="btn btn-outline-danger btn-sm w-100 mt-3" @onclick="ToggleTable">
+                    @(_showTable ? "مخفی کردن جدول بازپرداخت" : "مشاهده جدول بازپرداخت")
+                </button>
+            </div>
+        </div>
+    </div>
+
+    @if (_showTable)
+    {
+        <div class="lc-card mt-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <span class="fw-semibold small">جدول بازپرداخت</span>
+                <span class="text-muted small">صفحه @_page از @_totalPages</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered lc-table mb-2">
+                    <thead class="table-light">
+                        <tr>
+                            <th>شماره</th>
+                            <th>مبلغ قسط</th>
+                            <th>سهم اصل</th>
+                            <th>سهم فرع</th>
+                            <th>مانده</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in PageRows)
+                        {
+                            <tr>
+                                <td>@row.No</td>
+                                <td>@row.Payment.ToString("N0")</td>
+                                <td>@row.Principal.ToString("N0")</td>
+                                <td>@row.Interest.ToString("N0")</td>
+                                <td>@row.Balance.ToString("N0")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <div class="d-flex justify-content-center gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(_page <= 1)" @onclick="PrevPage">قبلی</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(_page >= _totalPages)" @onclick="NextPage">بعدی</button>
+            </div>
+        </div>
+    }
+</div>
+
+<style>
+    .lc-root { direction: rtl; }
+    .lc-header {
+        display: flex; align-items: center; justify-content: center; gap: .5rem;
+        margin-bottom: 1rem;
+    }
+    .lc-title { font-weight: 800; color: #e11d48; }
+    .lc-badge {
+        font-size: .7rem; font-weight: 700; color: #e11d48;
+        border: 1px solid #fecdd3; background: #fff1f2;
+        border-radius: 999px; padding: .15rem .5rem;
+    }
+    .lc-card {
+        background: #fff; border: 1px solid #e5e7eb; border-radius: 14px;
+        padding: 1rem 1.1rem; box-shadow: 0 4px 16px rgba(0,0,0,.04); height: 100%;
+    }
+    .lc-field { margin-bottom: 1rem; }
+    .lc-field-label {
+        display: flex; justify-content: space-between; align-items: center;
+        font-size: .9rem; color: #374151; margin-bottom: .35rem;
+    }
+    .lc-field-label strong { color: #111; font-weight: 800; }
+    .lc-hint { font-size: .75rem; color: #6b7280; margin-top: .25rem; }
+    .lc-root .form-range { accent-color: #e11d48; }
+    .lc-results-title {
+        text-align: center; font-weight: 800; color: #e11d48;
+        margin-bottom: .85rem; font-size: 1.05rem;
+    }
+    .lc-result {
+        display: flex; justify-content: space-between; align-items: center;
+        padding: .55rem 0; border-bottom: 1px dashed #f3f4f6; font-size: .9rem;
+    }
+    .lc-result strong { font-weight: 800; }
+    .lc-result-fee strong { color: #e11d48; }
+    .lc-table { font-size: .82rem; text-align: center; }
+    .lc-table th, .lc-table td { vertical-align: middle; }
+</style>
+
+@code {
+    /// <summary>نرخ بهره اصلی (درصد). نرخ واقعی کارمزد = این مقدار + ۱۰</summary>
+    [Parameter] public double InterestRate { get; set; } = 20;
+
+    /// <summary>عنوان مابه‌التفاوت دو نرخ</summary>
+    [Parameter] public string DifferenceTitle { get; set; } = "کارمزد خدمات فین تک";
+
+    [Parameter] public long MinAmount { get; set; } = 10_000_000;
+    [Parameter] public long MaxAmount { get; set; } = 2_000_000_000;
+    [Parameter] public long AmountStep { get; set; } = 5_000_000;
+    [Parameter] public int MinMonths { get; set; } = 3;
+    [Parameter] public int MaxMonths { get; set; } = 60;
+    [Parameter] public int MaxGraceDays { get; set; } = 60;
+    [Parameter] public int MaxInterval { get; set; } = 3;
+
+    /// <summary>نرخ واقعی = نرخ اصلی + ۱۰ (طبق قرارداد کامپوننت)</summary>
+    private double RealRate => _rate + 10;
+
+    private double _rate;
+    private long _amount = 50_000_000;
+    private int _months = 12;
+    private int _graceDays;
+    private int _interval = 1;
+
+    private double _monthly, _interest, _total, _graceInterest, _fee;
+    private readonly List<Row> _schedule = new();
+    private bool _showTable;
+    private int _page = 1;
+    private const int PageSize = 6;
+    private int _totalPages => Math.Max(1, (int)Math.Ceiling(_schedule.Count / (double)PageSize));
+    private IEnumerable<Row> PageRows => _schedule.Skip((_page - 1) * PageSize).Take(PageSize);
+
+    protected override void OnParametersSet()
+    {
+        if (_rate <= 0)
+            _rate = InterestRate > 0 ? InterestRate : 20;
+        Recalc();
+    }
+
+    private void OnRate(ChangeEventArgs e)
+    {
+        if (double.TryParse(e.Value?.ToString(), out var v)) _rate = v;
+        Recalc();
+    }
+    private void OnAmount(ChangeEventArgs e)
+    {
+        if (long.TryParse(e.Value?.ToString(), out var v)) _amount = v;
+        Recalc();
+    }
+    private void OnMonths(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var v)) _months = v;
+        Recalc();
+    }
+    private void OnGrace(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var v)) _graceDays = v;
+        Recalc();
+    }
+    private void OnInterval(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var v)) _interval = Math.Max(1, v);
+        Recalc();
+    }
+
+    private void ToggleTable()
+    {
+        _showTable = !_showTable;
+        _page = 1;
+    }
+    private void PrevPage() { if (_page > 1) _page--; }
+    private void NextPage() { if (_page < _totalPages) _page++; }
+
+    private void Recalc()
+    {
+        var n = Math.Max(1, _months);
+        var interval = Math.Max(1, _interval);
+        var rate = _rate / 100.0 / (12.0 / interval);
+        var realRate = RealRate / 100.0 / (12.0 / interval);
+
+        var pmt = Pmt(rate, n, -_amount);
+        var realPmt = Pmt(realRate, n, -_amount);
+
+        _graceInterest = (_amount * _rate * _graceDays) / 36500.0;
+        _monthly = pmt + (_graceInterest / n);
+        _interest = pmt * n - _amount;
+        _total = _amount + _interest + _graceInterest;
+        _fee = Math.Abs(Pv(Math.Abs(realRate - rate), n, -Math.Abs(realPmt - pmt)));
+
+        _schedule.Clear();
+        double remaining = _amount;
+        double graceLeft = _graceInterest;
+        for (var i = 1; i <= n; i++)
+        {
+            double interestShare, principalShare;
+            if (graceLeft >= _monthly)
+            {
+                interestShare = _monthly;
+                principalShare = 0;
+                graceLeft -= _monthly;
+            }
+            else if (graceLeft > 0)
+            {
+                var combined = remaining * rate + graceLeft;
+                if (combined >= _monthly)
+                {
+                    interestShare = _monthly;
+                    principalShare = 0;
+                    graceLeft = 0;
+                }
+                else
+                {
+                    interestShare = combined;
+                    principalShare = _monthly - interestShare;
+                    if (principalShare > remaining) principalShare = remaining;
+                    remaining -= principalShare;
+                    graceLeft = 0;
+                }
+            }
+            else
+            {
+                interestShare = remaining * rate;
+                principalShare = _monthly - interestShare;
+                if (principalShare > remaining) principalShare = remaining;
+                remaining -= principalShare;
+            }
+
+            _schedule.Add(new Row
+            {
+                No = i,
+                Payment = i == n ? principalShare + interestShare : _monthly,
+                Principal = principalShare,
+                Interest = interestShare,
+                Balance = Math.Max(0, remaining)
+            });
+        }
+        _page = 1;
+    }
+
+    private static double Pmt(double rate, int nper, double pv)
+    {
+        if (Math.Abs(rate) < 1e-12) return -pv / nper;
+        return -pv * rate / (1 - Math.Pow(1 + rate, -nper));
+    }
+
+    private static double Pv(double rate, int nper, double pmt)
+    {
+        if (Math.Abs(rate) < 1e-12) return -(pmt * nper);
+        return -(pmt * (1 - Math.Pow(1 + rate, -nper)) / rate);
+    }
+
+    private sealed class Row
+    {
+        public int No { get; set; }
+        public double Payment { get; set; }
+        public double Principal { get; set; }
+        public double Interest { get; set; }
+        public double Balance { get; set; }
+    }
+}

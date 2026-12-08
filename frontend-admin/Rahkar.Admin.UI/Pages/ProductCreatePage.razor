@@ -1,0 +1,60 @@
+@page "/products/new"
+@layout AdminLayout
+@inject AdminApiClient Api
+
+<h4 class="mb-3">ورود تک‌کالا</h4>
+@if (!string.IsNullOrEmpty(Msg)) { <div class="alert alert-@(Ok?"success":"danger")">@Msg</div> }
+<div class="card p-3">
+    <div class="row g-2">
+        <div class="col-md-6"><label class="form-label">عنوان *</label><input class="form-control" @bind="Title" /></div>
+        <div class="col-md-3"><label class="form-label">کد</label><input class="form-control" dir="ltr" @bind="Code" /></div>
+        <div class="col-md-3"><label class="form-label">برند</label><input class="form-control" @bind="Brand" /></div>
+        <div class="col-md-4"><label class="form-label">گروه کالا</label>
+            <select class="form-select" @bind="CategoryId">
+                <option value="@Guid.Empty">— انتخاب —</option>
+                @if (Cats is not null) foreach (var c in Cats)
+                {
+                    <option value="@c.Id">@c.Title (@c.Code)</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-4"><label class="form-label">قیمت (ریال)</label><input type="number" class="form-control" @bind="Price" /></div>
+        <div class="col-md-4"><label class="form-label">سال مدل</label><input class="form-control" @bind="ModelYear" /></div>
+        <div class="col-md-4"><label class="form-label">رنگ</label><input class="form-control" @bind="Color" /></div>
+        <div class="col-md-4"><label class="form-label">شماره شاسی (یکتا)</label><input class="form-control" dir="ltr" @bind="Chassis" /></div>
+        <div class="col-md-4"><label class="form-label">آدرس تصویر</label><input class="form-control" dir="ltr" @bind="ImageUrl" /></div>
+        <div class="col-12"><label class="form-label">توضیحات</label><textarea class="form-control" rows="3" @bind="Description"></textarea></div>
+    </div>
+    <button class="btn btn-danger mt-3" disabled="@Busy" @onclick="Save">ذخیره کالا</button>
+</div>
+@code {
+    List<CategoryDto>? Cats;
+    string Title = "", Code = "", Brand = "", Color = "", Chassis = "", ImageUrl = "", Description = "", ModelYear = "";
+    Guid CategoryId;
+    decimal? Price;
+    bool Busy, Ok; string? Msg;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { Cats = await Api.GetCategoriesAsync() ?? new(); } catch { Cats = new(); }
+    }
+
+    async Task Save()
+    {
+        if (string.IsNullOrWhiteSpace(Title) || CategoryId == Guid.Empty)
+        { Ok = false; Msg = "عنوان و گروه کالا الزامی است."; return; }
+        Busy = true; Msg = null;
+        try
+        {
+            var (ok, m) = await Api.CreateProductAsync(new
+            {
+                title = Title, code = Code, brand = Brand, productCategoryId = CategoryId,
+                price = Price, modelYear = ModelYear, colorName = Color, description = Description,
+                chassisNo = Chassis, imageUrl = ImageUrl
+            });
+            Ok = ok; Msg = ok ? "کالا ثبت شد." : m;
+        }
+        catch (Exception ex) { Ok = false; Msg = ex.Message; }
+        finally { Busy = false; }
+    }
+}

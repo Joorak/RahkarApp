@@ -1,0 +1,8 @@
+<Router AppAssembly="typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.AdminLayout)" />
+    </Found>
+    <NotFound>
+        <LayoutView Layout="typeof(Layout.AdminLayout)"><p class="p-3">صفحه یافت نشد.</p></LayoutView>
+    </NotFound>
+</Router>

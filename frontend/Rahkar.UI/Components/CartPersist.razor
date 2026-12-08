@@ -1,0 +1,15 @@
+@inject CartService Cart
+@implements IDisposable
+@code {
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await Cart.EnsureLoadedAsync();
+            Cart.Changed += OnChanged;
+            StateHasChanged();
+        }
+    }
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+    public void Dispose() => Cart.Changed -= OnChanged;
+}

@@ -1,0 +1,532 @@
+@page "/dashboard"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<div class="dash">
+    <aside class="dash-side">
+        <div class="side-user">
+            <div class="side-avatar"><i class="fa-regular fa-user"></i></div>
+            <div class="side-name">@(Auth.DisplayName ?? Auth.Mobile ?? "کاربر")</div>
+            <div class="side-sub text-muted">@Auth.Mobile</div>
+        </div>
+        <nav class="side-nav">
+            <button type="button" class="side-link @(Section=="home"?"active":"")" @onclick='() => Section = "home"'>
+                <i class="fa-solid fa-gauge"></i> خلاصه وضعیت
+            </button>
+            <button type="button" class="side-link @(Section=="requests"?"active":"")" @onclick='() => Section = "requests"'>
+                <i class="fa-solid fa-file-lines"></i> درخواست‌ها
+            </button>
+            <button type="button" class="side-link @(Section=="messages"?"active":"")" @onclick='() => Section = "messages"'>
+                <i class="fa-regular fa-envelope"></i> پیام‌ها
+            </button>
+            <button type="button" class="side-link @(Section=="contracts"?"active":"")" @onclick="OpenContracts">
+                <i class="fa-solid fa-file-contract"></i> قراردادها و اقساط
+            </button>
+            <button type="button" class="side-link @(Section=="profile"?"active":"")" @onclick="OpenProfile">
+                <i class="fa-regular fa-id-card"></i> پروفایل
+            </button>
+            <a class="side-link" href="request/new"><i class="fa-solid fa-plus"></i> درخواست جدید</a>
+        </nav>
+    </aside>
+
+    <section class="dash-main wf-card">
+        @if (Section == "home")
+        {
+            <h5 class="mb-3">داشبورد مشتری</h5>
+            <div class="row g-3 mb-3">
+                <div class="col-6 col-md-3"><div class="stat"><div class="stat-n">@(Requests?.Count ?? 0)</div><div class="stat-l">کل درخواست‌ها</div></div></div>
+                <div class="col-6 col-md-3"><div class="stat"><div class="stat-n">@(Requests?.Count(r => r.Status is "Active" or "Contracted") ?? 0)</div><div class="stat-l">جاری</div></div></div>
+                <div class="col-6 col-md-3"><div class="stat"><div class="stat-n">@(Requests?.Count(r => r.Status == "Draft") ?? 0)</div><div class="stat-l">پیش‌نویس</div></div></div>
+                <div class="col-6 col-md-3"><div class="stat"><div class="stat-n">@(Requests?.Count(r => r.Status == "Approved") ?? 0)</div><div class="stat-l">تأییدشده</div></div></div>
+            </div>
+            <p class="text-muted small">از منوی سمت راست بخش مورد نظر را انتخاب کنید.</p>
+            <button class="btn btn-danger btn-sm" @onclick='() => Section = "requests"'>مشاهده درخواست‌ها</button>
+        }
+        else if (Section == "requests")
+        {
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="mb-0">درخواست‌های من</h5>
+                <a class="btn btn-sm btn-danger" href="request/new">درخواست جدید</a>
+            </div>
+            @if (Loading) { <div class="text-muted">بارگذاری...</div> }
+            else if (Requests is null || Requests.Count == 0)
+            {
+                <div class="text-muted py-4 text-center">درخواستی ثبت نشده است.</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th>شماره</th>
+                                <th>تاریخ</th>
+                                <th>وضعیت</th>
+                                <th>مبلغ</th>
+                                <th>عملیات</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in Requests)
+                            {
+                                <tr>
+                                    <td>@r.RequestNumber</td>
+                                    <td>@r.CreatedAt.ToLocalTime().ToString("yyyy/MM/dd")</td>
+                                    <td><span class="badge @StatusClass(r.Status)">@StatusFa(r.Status)</span></td>
+                                    <td>@(r.RequestedAmount?.ToString("N0") ?? "—")</td>
+                                    <td class="ops">
+                                        @if (r.Status is "Draft" or null)
+                                        {
+                                            <a class="btn btn-sm btn-outline-primary" href="request/@r.Id">ادامه</a>
+                                        }
+                                        else if (r.Status == "Approved")
+                                        {
+                                            <a class="btn btn-sm btn-danger"
+                                               href="@($"checkout/remaining?requestId={r.Id}&amount={r.RemainingPayableRial ?? 0}")">ادامه خرید</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="installments">اقساط</a>
+                                        }
+                                        else if (r.Status == "UnderReview")
+                                        {
+                                            <span class="small text-muted">در حال بررسی انسانی</span>
+                                        }
+                                        else if (r.Status == "HumanReviewExpired")
+                                        {
+                                            <span class="badge bg-warning text-dark">انقضای مهلت بررسی</span>
+                                        }
+                                        else if (r.Status is "Active" or "Contracted")
+                                        {
+                                            <a class="btn btn-sm btn-outline-primary" href="installments">اقساط</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="payments">پرداخت‌ها</a>
+                                        }
+                                        else
+                                        {
+                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده</a>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+        else if (Section == "messages")
+        {
+            <h5 class="mb-3">پیام‌ها</h5>
+            <div class="list-group">
+                <div class="list-group-item">
+                    <div class="fw-semibold">خوش‌آمدید</div>
+                    <div class="small text-muted">به سامانه راهکار خوش آمدید.</div>
+                </div>
+                <div class="list-group-item">
+                    <div class="fw-semibold">یادآوری مدارک</div>
+                    <div class="small text-muted">در صورت درخواست فعال، مدارک خود را تکمیل کنید.</div>
+                </div>
+            </div>
+        }
+        else if (Section == "contracts")
+        {
+            <h5 class="mb-3">قراردادها و اطلاعات مالی</h5>
+            @if (_contractsLoading)
+            {
+                <div class="text-muted">در حال بارگذاری…</div>
+            }
+            else if (Contracts is null || Contracts.Count == 0)
+            {
+                <div class="text-muted">هنوز قرارداد فعالی ثبت نشده است.</div>
+            }
+            else
+            {
+                <div class="table-responsive mb-3">
+                    <table class="table table-sm align-middle">
+                        <thead>
+                            <tr>
+                                <th>شماره</th>
+                                <th>تاریخ</th>
+                                <th>وضعیت</th>
+                                <th>مبلغ</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var c in Contracts)
+                            {
+                                <tr class="@(SelectedContractId == c.Id ? "table-active" : "")" style="cursor:pointer" @onclick="() => SelectContract(c.Id)">
+                                    <td dir="ltr">@c.RequestNumber</td>
+                                    <td>@(c.ContractDate?.ToLocalTime().ToString("yyyy/MM/dd") ?? "—")</td>
+                                    <td><span class="badge @StatusClass(c.Status)">@StatusFa(c.Status)</span></td>
+                                    <td>@((c.FacilityAmountRial ?? (long?)(c.ApprovedAmount ?? c.RequestedAmount) ?? 0).ToString("N0"))</td>
+                                    <td>
+                                        @if (c.Status is "Active" or "Contracted" or "Overdue")
+                                        {
+                                            <a class="btn btn-sm btn-danger" href="@($"checkout/remaining?requestId={c.Id}")">پرداخت</a>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                @if (SelectedContractId is Guid)
+                {
+                    <div class="row g-3">
+                        <div class="col-12 col-lg-7">
+                            <h6 class="mb-2">جدول اقساط</h6>
+                            @if (Installments is null)
+                            {
+                                <div class="text-muted small">در حال بارگذاری اقساط…</div>
+                            }
+                            else if (Installments.Count == 0)
+                            {
+                                <div class="text-muted small">قسطی ثبت نشده است.</div>
+                            }
+                            else
+                            {
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered text-center">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th>#</th>
+                                                <th>سررسید</th>
+                                                <th>مبلغ</th>
+                                                <th>پرداخت‌شده</th>
+                                                <th>وضعیت</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var i in Installments)
+                                            {
+                                                <tr class="@InstallmentRowClass(i)">
+                                                    <td>@i.InstallmentNumber</td>
+                                                    <td>@i.DueDate.ToString("yyyy/MM/dd")</td>
+                                                    <td>@i.TotalAmount.ToString("N0")</td>
+                                                    <td>@i.PaidAmount.ToString("N0")</td>
+                                                    <td>@InstallmentStatusFa(i)</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div class="small text-muted mt-1">
+                                    <span class="badge bg-success">سبز</span> سررسید گذشته و پرداخت‌شده
+                                    · <span class="badge bg-danger">قرمز</span> سررسید شده پرداخت‌نشده
+                                    · عادی: هنوز سررسید نشده
+                                </div>
+                            }
+                        </div>
+                        <div class="col-12 col-lg-5">
+                            <h6 class="mb-2">پرداخت‌ها</h6>
+                            @if (Payments is null)
+                            {
+                                <div class="text-muted small">در حال بارگذاری…</div>
+                            }
+                            else if (Payments.Count == 0)
+                            {
+                                <div class="text-muted small">پرداختی ثبت نشده است.</div>
+                            }
+                            else
+                            {
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered text-center">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th>تاریخ</th>
+                                                <th>مبلغ</th>
+                                                <th>پیگیری</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            @foreach (var pay in Payments)
+                                            {
+                                                <tr>
+                                                    <td>@(pay.PaidAt?.ToLocalTime().ToString("yyyy/MM/dd HH:mm") ?? "—")</td>
+                                                    <td>@pay.Amount.ToString("N0")</td>
+                                                    <td dir="ltr">@(pay.TrackingCode ?? "—")</td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+        }
+        else if (Section == "profile")
+        {
+            <h5 class="mb-3">پروفایل</h5>
+            @if (_profileLoading)
+            {
+                <div class="text-muted">در حال بارگذاری…</div>
+            }
+            else
+            {
+                @if (_identityLocked)
+                {
+                    <div class="alert alert-info py-2 small">اطلاعات هویتی پس از استعلام موفق قفل شده و قابل ویرایش نیست.</div>
+                }
+                <div class="row g-2">
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">نام</label>
+                        <input class="form-control" @bind="_firstName" disabled="@_identityLocked" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">نام خانوادگی</label>
+                        <input class="form-control" @bind="_lastName" disabled="@_identityLocked" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">کد ملی</label>
+                        <input class="form-control" @bind="_nationalId" disabled="@_identityLocked" dir="ltr" maxlength="10" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">تاریخ تولد</label>
+                        <input class="form-control" type="date" @bind="_birthDate" disabled="@_identityLocked" dir="ltr" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">موبایل</label>
+                        <input class="form-control" value="@(_mobile ?? "")" readonly dir="ltr" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">ایمیل</label>
+                        <input class="form-control" @bind="_email" dir="ltr" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label">آدرس</label>
+                        <textarea class="form-control" rows="2" @bind="_address"></textarea>
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">کد پستی</label>
+                        <input class="form-control" @bind="_postalCode" dir="ltr" maxlength="10" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">شماره شبا</label>
+                        <input class="form-control" @bind="_iban" dir="ltr" placeholder="IRccccccccccccccccxxxxxxxx" />
+                    </div>
+                    <div class="col-12 col-md-6">
+                        <label class="form-label">رمز عبور جدید (ورود بدون OTP)</label>
+                        <input class="form-control" type="password" @bind="_newPassword" dir="ltr" autocomplete="new-password" />
+                        <div class="form-text">خالی بگذارید اگر نمی‌خواهید تغییر کند. حداقل ۶ کاراکتر.</div>
+                    </div>
+                </div>
+                @if (!string.IsNullOrEmpty(_profileMsg))
+                {
+                    <div class="alert @(_profileOk ? "alert-success" : "alert-danger") py-2 mt-3 mb-0">@_profileMsg</div>
+                }
+                <button type="button" class="btn btn-danger mt-3" disabled="@_profileSaving" @onclick="SaveProfile">
+                    @(_profileSaving ? "در حال ذخیره…" : "ذخیره پروفایل")
+                </button>
+            }
+        }
+    </section>
+</div>
+
+<style>
+    .dash { display: grid; grid-template-columns: 240px 1fr; gap: 1rem; align-items: start; }
+    @@media (max-width: 768px) {
+        .dash { grid-template-columns: 1fr; }
+        .dash-side { order: -1; }
+        .side-nav { display: flex; flex-wrap: wrap; gap: .35rem; }
+        .side-link { flex: 1 1 45%; }
+    }
+    .dash-side {
+        background: #fff; border: 1px solid #eee; border-radius: 16px; padding: .75rem;
+        position: sticky; top: 72px;
+    }
+    .side-user { text-align: center; padding: .75rem .5rem 1rem; border-bottom: 1px solid #f3f4f6; margin-bottom: .5rem; }
+    .side-avatar {
+        width: 52px; height: 52px; border-radius: 50%; background: #fce7f3;
+        display: inline-flex; align-items: center; justify-content: center; color: #9d174d; font-size: 1.3rem;
+    }
+    .side-name { font-weight: 700; margin-top: .4rem; }
+    .side-sub { font-size: .8rem; }
+    .side-nav { display: flex; flex-direction: column; gap: .25rem; }
+    .side-link {
+        display: flex; align-items: center; gap: .55rem;
+        border: none; background: transparent; text-align: right;
+        padding: .65rem .75rem; border-radius: 10px; color: #374151;
+        text-decoration: none; font-size: .92rem; cursor: pointer;
+    }
+    .side-link:hover { background: #f9fafb; }
+    .side-link.active { background: #fff1f2; color: #be123c; font-weight: 700; }
+    .dash-main { min-height: 360px; padding: 1.1rem; }
+    .stat { background: #f9fafb; border-radius: 12px; padding: .85rem; text-align: center; }
+    .stat-n { font-size: 1.35rem; font-weight: 800; color: #be123c; }
+    .stat-l { font-size: .78rem; color: #6b7280; }
+    .ops { display: flex; flex-wrap: wrap; gap: .3rem; }
+    .inst-paid { background: #ecfdf5 !important; }
+    .inst-overdue { background: #fef2f2 !important; color: #991b1b; }
+</style>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+    private string Section = "home";
+    private List<RequestDto>? Requests;
+    private bool Loading = true;
+
+    private bool _profileLoading, _profileSaving, _profileOk, _identityLocked;
+    private string? _profileMsg;
+    private string? _firstName, _lastName, _nationalId, _email, _address, _postalCode, _iban, _mobile, _newPassword;
+    private DateOnly? _birthDate;
+
+    private bool _contractsLoading;
+    private List<ContractDto>? Contracts;
+    private Guid? SelectedContractId;
+    private List<InstallmentRowDto>? Installments;
+    private List<PaymentRowDto>? Payments;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var waited = 0;
+        while (!Auth.IsHydrated && waited < 40)
+        {
+            await Task.Delay(50);
+            waited++;
+        }
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+        if (!string.IsNullOrEmpty(Tab)) Section = Tab!;
+        try
+        {
+            if (Auth.PersonId is Guid pid)
+                Requests = await Api.GetCustomerRequestsAsync(pid) ?? new();
+            else
+                Requests = new();
+        }
+        catch { Requests = new(); }
+        finally { Loading = false; }
+
+        if (Section == "profile") await LoadProfile();
+        if (Section == "contracts") await LoadContracts();
+    }
+
+    private async Task OpenProfile()
+    {
+        Section = "profile";
+        await LoadProfile();
+    }
+
+    private async Task OpenContracts()
+    {
+        Section = "contracts";
+        await LoadContracts();
+    }
+
+    private async Task LoadProfile()
+    {
+        if (Auth.PersonId is not Guid pid) return;
+        _profileLoading = true; _profileMsg = null;
+        try
+        {
+            var p = await Api.GetProfileAsync(pid);
+            if (p is null) return;
+            _firstName = p.FirstName;
+            _lastName = p.LastName;
+            _nationalId = p.NationalId;
+            _birthDate = p.BirthDate;
+            _mobile = p.MobileNumber ?? Auth.Mobile;
+            _email = p.Email;
+            _address = p.Address;
+            _postalCode = p.PostalCode;
+            _iban = p.Iban;
+            _identityLocked = p.IdentityLocked;
+            _newPassword = null;
+        }
+        catch (Exception ex) { _profileMsg = ex.Message; _profileOk = false; }
+        finally { _profileLoading = false; }
+    }
+
+    private async Task SaveProfile()
+    {
+        if (Auth.PersonId is not Guid pid) return;
+        _profileSaving = true; _profileMsg = null;
+        try
+        {
+            var body = new ProfileUpdateRequest(
+                _firstName, _lastName, _nationalId, _birthDate,
+                _email, _address, _postalCode, _iban,
+                string.IsNullOrWhiteSpace(_newPassword) ? null : _newPassword);
+            var (ok, msg, display) = await Api.UpdateProfileAsync(pid, body);
+            _profileOk = ok;
+            _profileMsg = string.IsNullOrEmpty(msg) ? (ok ? "ذخیره شد" : "خطا") : msg;
+            if (ok && !string.IsNullOrWhiteSpace(display))
+                Auth.UpdateDisplayName(display);
+            _newPassword = null;
+        }
+        catch (Exception ex) { _profileOk = false; _profileMsg = ex.Message; }
+        finally { _profileSaving = false; }
+    }
+
+    private async Task LoadContracts()
+    {
+        if (Auth.PersonId is not Guid pid) return;
+        _contractsLoading = true;
+        try
+        {
+            Contracts = await Api.GetContractsAsync(pid) ?? new();
+            SelectedContractId = null;
+            Installments = null;
+            Payments = null;
+            if (Contracts.Count > 0)
+                await SelectContract(Contracts[0].Id);
+        }
+        catch { Contracts = new(); }
+        finally { _contractsLoading = false; }
+    }
+
+    private async Task SelectContract(Guid id)
+    {
+        SelectedContractId = id;
+        Installments = null;
+        Payments = null;
+        try
+        {
+            Installments = await Api.GetRequestInstallmentsAsync(id) ?? new();
+            Payments = await Api.GetRequestPaymentsAsync(id) ?? new();
+        }
+        catch
+        {
+            Installments = new();
+            Payments = new();
+        }
+    }
+
+    private static string InstallmentRowClass(InstallmentRowDto i)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var paid = string.Equals(i.Status, "Paid", StringComparison.OrdinalIgnoreCase)
+                   || (i.PaidAmount >= i.TotalAmount && i.TotalAmount > 0);
+        if (paid) return "inst-paid";
+        if (i.DueDate <= today) return "inst-overdue";
+        return "";
+    }
+
+    private static string InstallmentStatusFa(InstallmentRowDto i)
+    {
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        var paid = string.Equals(i.Status, "Paid", StringComparison.OrdinalIgnoreCase)
+                   || (i.PaidAmount >= i.TotalAmount && i.TotalAmount > 0);
+        if (paid) return "پرداخت‌شده";
+        if (i.DueDate < today) return "معوق";
+        if (i.DueDate == today) return "سررسید امروز";
+        return "آتی";
+    }
+
+    private static string StatusFa(string? s) => s switch
+    {
+        "Draft" => "پیش‌نویس", "Submitted" => "ثبت‌شده", "CreditChecking" => "اعتبارسنجی",
+        "UnderReview" => "در حال بررسی انسانی", "Approved" => "تأیید شده", "Rejected" => "رد شده",
+        "Cancelled" => "لغو شده", "Contracted" => "قرارداد", "Active" => "جاری", "Settled" => "تسویه",
+        "HumanReviewExpired" => "انقضای مهلت بررسی انسانی", "Overdue" => "معوق",
+        _ => s ?? "—"
+    };
+    private static string StatusClass(string? s) => s switch
+    {
+        "Approved" or "Active" or "Contracted" or "Settled" => "bg-success",
+        "Rejected" or "Cancelled" or "HumanReviewExpired" or "Overdue" => "bg-danger",
+        "Submitted" or "UnderReview" or "CreditChecking" => "bg-warning text-dark",
+        _ => "bg-secondary"
+    };
+}

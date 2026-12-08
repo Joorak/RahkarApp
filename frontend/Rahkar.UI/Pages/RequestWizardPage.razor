@@ -1,0 +1,881 @@
+@*
+  ویزارد تسهیلات — ورودی: سبد خرید (WizardCart، اختیاری) و/یا شناسه گروه کالا (categoryId)
+  مراحل: ۱ اعتبارسنجی · ۲ انتخاب طرح · ۳ تضامین · ۴ مدارک
+  ورود بدون لاگین → /login
+  سبد خالی فعلاً مجاز نیست (فاز بعد)
+*@
+@page "/request/new"
+@page "/request/{RequestId:guid}"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+@inject CartService Cart
+@inject CreditHistoryService CreditHistory
+@inject WizardProgressService WizardProgress
+@inject PlanCatalog PlanCatalog
+
+@if (Submitted)
+{
+    <div class="text-center py-4 px-2">
+        <div class="fs-1 text-success">✓</div>
+        <h5 class="text-success mb-3">ثبت نهایی درخواست</h5>
+        <p class="fw-bold mb-1" dir="ltr">شماره پیگیری: @(RequestNumber ?? "—")</p>
+        <div class="alert alert-light border text-end mx-auto" style="max-width:520px">
+            @((MarkupString)(SubmitMessage ?? "درخواست شما ثبت شد."))
+        </div>
+        @if (RequiresImmediatePayment)
+        {
+            <div class="card mx-auto mb-3 text-end" style="max-width:420px">
+                <div class="card-body">
+                    <div class="small text-muted">جمع سبد</div>
+                    <div class="fw-semibold">@LastCartTotalRial.ToString("N0") ریال</div>
+                    <div class="small text-muted mt-2">مبلغ تسهیلات</div>
+                    <div class="fw-semibold text-success">@LastFacilityAmountRial.ToString("N0") ریال</div>
+                    <hr />
+                    <div class="small text-muted">باقیمانده قابل پرداخت</div>
+                    <div class="fs-5 fw-bold text-danger">@LastRemainingRial.ToString("N0") ریال</div>
+                </div>
+            </div>
+            <button class="btn btn-danger btn-lg" @onclick="GoPayRemaining">پرداخت باقیمانده و نهایی‌سازی قرارداد</button>
+            <div class="mt-2">
+                <button class="btn btn-link" @onclick="GoDash">بعداً از داشبورد ادامه می‌دهم</button>
+            </div>
+        }
+        else
+        {
+            <p class="text-muted small">تا اعلام نتیجه نیازی به اقدام دیگری نیست. وضعیت را از داشبورد پیگیری کنید.</p>
+            <button class="btn btn-danger" @onclick="GoDash">لیست درخواست‌ها</button>
+        }
+    </div>
+}
+else if (_blocking)
+{
+    <div class="text-center text-muted py-5">@_blockMessage</div>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h5 class="mb-0 text-danger">درخواست تسهیلات</h5>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="SaveDraft">ذخیره</button>
+    </div>
+    @if (!string.IsNullOrEmpty(RequestNumber))
+    {
+        <small class="text-muted d-block mb-2">شماره: <span dir="ltr">@RequestNumber</span></small>
+    }
+
+    @* خلاصه ورودی: یا سبد خرید، یا گروه کالا *@
+    @if (IsFromCart && !InputCart.IsEmpty)
+    {
+        <div class="cart-summary mb-3">
+            <div class="fw-semibold mb-1">سبد تسهیلات (@InputCart.TotalQuantity قلم)</div>
+            <ul class="mb-1 small">
+                @foreach (var it in InputCart.Items.Take(5))
+                {
+                    <li>
+                        @it.Title
+                        @if (it.DiscountPercent > 0)
+                        {
+                            <span class="text-danger">(@it.DiscountPercent٪)</span>
+                        }
+                        × @it.Quantity —
+                        <strong>@it.LineFinalToman.ToString("N0")</strong> ت
+                    </li>
+                }
+                @if (InputCart.Items.Count > 5)
+                {
+                    <li class="text-muted">و @(InputCart.Items.Count - 5) قلم دیگر…</li>
+                }
+            </ul>
+            <div class="small">جمع: <strong>@InputCart.TotalFinalToman.ToString("N0") تومان</strong></div>
+        </div>
+    }
+    else if (!string.IsNullOrEmpty(CategoryTitle) || !string.IsNullOrEmpty(CategoryCode))
+    {
+        <div class="cart-summary mb-3">
+            <div class="fw-semibold mb-1">گروه کالای انتخابی</div>
+            <div class="small">
+                <strong>@(CategoryTitle ?? CategoryCode)</strong>
+                @if (!string.IsNullOrEmpty(CategoryCode))
+                {
+                    <span class="text-muted"> (@CategoryCode)</span>
+                }
+            </div>
+            <div class="small text-muted mt-1">طرح‌ها بر اساس این گروه کالا و نتایج استعلام فیلتر می‌شوند.</div>
+        </div>
+    }
+
+    <WizardSteps Steps="@WizardDefaults.StepTitles" Current="@CurrentStep" />
+
+    @if (!string.IsNullOrEmpty(Message))
+    {
+        <div class="alert @(MsgOk ? "alert-success" : "alert-warning") py-2">@Message</div>
+    }
+
+    @* ===== مرحله ۱: اعتبارسنجی (کامپوننت قابل‌استفاده مجدد) ===== *@
+    @if (CurrentStep == 1)
+    {
+        <PersonCreditCheck NationalId="@CreditNationalId"
+                           BirthDate="@CreditBirthDate"
+                           Mobile="@(string.IsNullOrEmpty(Auth.Mobile) ? (CreditMobile ?? "") : Auth.Mobile)"
+                           PaymentGatewayUrl="/gateway/pay"
+                           Inquiries="@BuildInquiryParams()"
+                           ReturnUrl="@CreditReturnUrl"
+                           OnCompleted="OnCreditCompleted" />
+    }
+    @* ===== مرحله ۲: انتخاب طرح ===== *@
+    else if (CurrentStep == 2)
+    {
+        <h6 class="mb-3">انتخاب طرح تسهیلات</h6>
+        <div class="row g-3">
+            @if (Plans is not null)
+            {
+                @foreach (var plan in Plans)
+                {
+                    var selected = SelectedPlanId == plan.Id;
+                    <div class="col-12 col-md-6">
+                        <button type="button" class="plan-card @(selected ? "on" : "")" @onclick="() => SelectPlan(plan.Id)">
+                            <div class="fw-bold text-danger">@plan.Title</div>
+                            <div class="small text-muted">@plan.Description</div>
+                            <div class="small mt-1">
+                                نرخ: @(plan.IsNegotiableRate == true ? "توافقی" : $"{plan.InterestRate}%")
+                                · اقساط: @plan.MinInstallments–@plan.MaxInstallments
+                            </div>
+                            <div class="small">@plan.PaymentMethod</div>
+                            @{
+                                var def = FilteredPlanDefs.FirstOrDefault(d => d.Id == plan.Id);
+                            }
+                            @if (def is not null)
+                            {
+                                <div class="small text-secondary mt-1">
+                                    @if (!string.IsNullOrEmpty(def.MinCreditScore))
+                                    {
+                                        <span class="badge bg-light text-dark border">حداقل رتبه @def.MinCreditScore</span>
+                                    }
+                                    @if (def.Collaterals.Count > 0)
+                                    {
+                                        <span class="badge bg-light text-dark border">@def.Collaterals.Sum(c => c.MinCount) قلم تضمین</span>
+                                    }
+                                    @if (def.Documents.Count > 0)
+                                    {
+                                        <span class="badge bg-light text-dark border">@def.Documents.Count مدرک</span>
+                                    }
+                                </div>
+                            }
+                        </button>
+                    </div>
+                }
+            }
+        </div>
+        @if (RejectedPlans.Count > 0)
+        {
+            <div class="mt-4">
+                <h6 class="text-muted">طرح‌هایی که با شرایط شما منطبق نشدند</h6>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered bg-white">
+                        <thead class="table-light">
+                            <tr>
+                                <th>عنوان طرح</th>
+                                <th>قواعد اصلی</th>
+                                <th>دلیل عدم انطباق</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in RejectedPlans)
+                            {
+                                <tr>
+                                    <td>@r.PlanTitle <small class="text-muted">(@r.PlanCode)</small></td>
+                                    <td class="small">@r.RulesSummary</td>
+                                    <td class="small text-danger">@r.RejectReasons</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+        <div class="sticky-actions">
+            <button class="btn btn-outline-secondary" @onclick="BackToCredit">قبلی</button>
+            <div>
+                <button class="btn btn-outline-secondary me-1" @onclick="SaveDraft">ذخیره</button>
+                <button class="btn btn-danger" disabled="@(SelectedPlanId is null)" @onclick="GoToCollaterals">ادامه</button>
+            </div>
+        </div>
+    }
+    @* ===== مرحله ۳: تضامین ===== *@
+    else if (CurrentStep == 3)
+    {
+        <h6 class="mb-3">تضامین / وثایق طرح</h6>
+        <div class="table-responsive">
+            <table class="table table-sm table-bordered">
+                <thead class="table-light">
+                    <tr><th>نوع</th><th>عنوان</th><th>وضعیت</th><th>نتیجه</th><th>عملیات</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var g in CollateralRows)
+                    {
+                        <tr class="@(g.IsComplete ? "table-success" : "")">
+                            <td>@g.Type</td>
+                            <td>@(string.IsNullOrEmpty(g.Title) ? "—" : g.Title)</td>
+                            <td>@(g.IsComplete ? "تکمیل‌شده" : (string.IsNullOrEmpty(g.Status) ? "ثبت‌نشده" : g.Status))</td>
+                            <td>@g.Result</td>
+                            <td><button class="btn btn-sm btn-outline-primary" @onclick="() => EditCollateral(g)">ثبت / ویرایش</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        @if (EditingCollateral is not null)
+        {
+            <div class="border rounded p-3 mb-3 bg-light">
+                <h6 class="mb-3">ثبت / ویرایش: @EditingCollateral.Type</h6>
+                @if (EditingCollateral.Type.Contains("ضامن"))
+                {
+                    <p class="small text-muted">اعتبارسنجی ضامن با همان کامپوننت اعتبارسنجی اشخاص</p>
+                    <PersonCreditCheck Mobile=""
+                                       PaymentGatewayUrl="/gateway/pay"
+                                       Inquiries="@BuildGuarantorInquiries()"
+                                       ReturnUrl="@CreditReturnUrl"
+                                       OnCompleted="OnGuarantorCreditDone" />
+                }
+                else if (EditingCollateral.Type.Contains("ملک"))
+                {
+                    <div class="d-flex gap-2 mb-3 flex-wrap">
+                        <span class="badge rounded-pill bg-light text-secondary border px-3 py-2">کد پستی ملک</span>
+                        <span class="badge rounded-pill bg-danger px-3 py-2">اعتبارسنجی</span>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-4">
+                            <label class="form-label">کد پستی</label>
+                            <input class="form-control" dir="ltr" @bind="EditingCollateral.PostalCode" maxlength="10" />
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label">آدرس</label>
+                            <input class="form-control" @bind="EditingCollateral.Address" placeholder="مثال: تهران خیابان ..." />
+                        </div>
+                    </div>
+                    <div class="border rounded p-3 mb-2 bg-white">
+                        <div class="row">
+                            <div class="col-md-6 mb-2">
+                                <div class="fw-semibold text-info">استعلام آدرس</div>
+                                <div class="small">@(string.IsNullOrEmpty(EditingCollateral.Address) ? "—" : EditingCollateral.Address)</div>
+                                @if (EditingCollateral.AddressVerified)
+                                {
+                                    <span class="text-success small">✓ تأیید آدرس</span>
+                                }
+                            </div>
+                            <div class="col-md-6 mb-2">
+                                <div class="fw-semibold text-info">استعلام اصالت سند</div>
+                                @if (EditingCollateral.DeedVerified)
+                                {
+                                    <span class="text-success small">✓ تأیید اصالت سند</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted small">در انتظار</span>
+                                }
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-sm btn-outline-danger" @onclick="VerifyProperty">اجرای استعلام ملک</button>
+                    </div>
+                    <button class="btn btn-sm btn-danger" @onclick="SaveCollateralEdit">ذخیره قلم</button>
+                    <button class="btn btn-sm btn-link" @onclick="() => EditingCollateral = null">انصراف</button>
+                }
+                else if (EditingCollateral.Type.Contains("چک"))
+                {
+                    <p class="small text-muted mb-2">بارگذاری تصویر چک صیادی</p>
+                    <div class="mb-2">
+                        <InputFile OnChange="OnChequeInput" class="form-control" accept="image/*,.pdf" />
+                    </div>
+                    @if (!string.IsNullOrEmpty(EditingCollateral.ChequeFileName))
+                    {
+                        <div class="small text-success mt-2">✓ @EditingCollateral.ChequeFileName</div>
+                    }
+                    <div class="mt-2">
+                        <button class="btn btn-sm btn-danger" @onclick="SaveCollateralEdit">ذخیره قلم</button>
+                        <button class="btn btn-sm btn-link" @onclick="() => EditingCollateral = null">انصراف</button>
+                    </div>
+                }
+                else
+                {
+                    <input class="form-control mb-2" placeholder="نام / شرح" @bind="EditingCollateral.Title" />
+                    <button class="btn btn-sm btn-danger" @onclick="SaveCollateralEdit">ذخیره قلم</button>
+                    <button class="btn btn-sm btn-link" @onclick="() => EditingCollateral = null">انصراف</button>
+                }
+            </div>
+        }
+        <div class="sticky-actions">
+            <button class="btn btn-outline-secondary" @onclick="() => GoStep(2)">قبلی</button>
+            <div>
+                <button class="btn btn-outline-secondary me-1" @onclick="SaveDraft">ذخیره</button>
+                <button class="btn btn-danger" disabled="@(!CollateralsComplete)" @onclick="() => GoStep(4)">ادامه</button>
+            </div>
+        </div>
+    }
+    @* ===== مرحله ۴: مدارک ===== *@
+    else if (CurrentStep == 4)
+    {
+        <h6 class="mb-3">بارگذاری مدارک طرح</h6>
+        <p class="text-muted small">مدارک الزامی بر اساس طرح انتخاب‌شده (موجودیت طرح-مدرک).</p>
+        @foreach (var doc in PlanDocuments)
+        {
+            <div class="border rounded p-3 mb-2 @(doc.Uploaded ? "border-success" : "")">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div>
+                        <strong>@doc.Title</strong>
+                        @if (doc.IsMandatory)
+                        {
+                            <span class="badge bg-danger ms-1">الزامی</span>
+                        }
+                    </div>
+                    @if (doc.Uploaded)
+                    {
+                        <span class="text-success small">✓ @doc.FileName</span>
+                    }
+                </div>
+                <InputFile OnChange="@(e => OnPlanDocInput(e, doc))" class="form-control" accept="image/*,.pdf" />
+            </div>
+        }
+        <div class="sticky-actions">
+            <button class="btn btn-outline-secondary" @onclick="() => GoStep(3)">قبلی</button>
+            <div>
+                <button class="btn btn-outline-secondary me-1" @onclick="SaveDraft">ذخیره</button>
+                <button class="btn btn-danger" disabled="@(Busy || !DocumentsComplete)" @onclick="Submit">ثبت نهایی درخواست</button>
+            </div>
+        </div>
+    }
+}
+
+
+<style>
+    .cart-summary { background: #fff7ed; border: 1px solid #fed7aa; border-radius: 12px; padding: .75rem 1rem; }
+    .plan-card {
+        width: 100%; text-align: right; border: 1px solid #e5e7eb; border-radius: 14px;
+        padding: 1rem; background: #fff; cursor: pointer;
+    }
+    .plan-card.on { border-color: #e11d48; box-shadow: 0 0 0 2px rgba(225,29,72,.15); }
+    .sticky-actions {
+        display: flex; justify-content: space-between; align-items: center; gap: .5rem;
+        flex-wrap: wrap; margin-top: 1.25rem; padding-top: .75rem; border-top: 1px solid #f3f4f6;
+    }
+</style>
+
+@code {
+    [Parameter] public Guid RequestId { get; set; }
+    [SupplyParameterFromQuery(Name = "fromCart")] public int? FromCartFlag { get; set; }
+    /// <summary>شناسه گروه کالا (از carousel / لیست دسته — بدون الزام سبد)</summary>
+    [SupplyParameterFromQuery(Name = "categoryId")] public Guid? CategoryId { get; set; }
+    [SupplyParameterFromQuery(Name = "categoryCode")] public string? CategoryCode { get; set; }
+    private bool IsFromCart;
+    private string? CategoryTitle;
+
+    /// <summary>سبد ورودی ویزارد (از CartService در زمان ورود ساخته می‌شود).</summary>
+    private WizardCart InputCart { get; set; } = new();
+
+    private int CurrentStep = 1;
+    private int CreditPhase = 3; // پیش‌فرض: نمایش وضعیت استعلام‌ها
+    private List<PlanDto>? Plans;
+    private Guid? SelectedPlanId, ActiveRequestId;
+    private string? RequestNumber, Message, _blockMessage;
+    private bool Busy, Submitted, MsgOk, InquiriesFinished, _blocking;
+    private bool RequiresImmediatePayment;
+    private string? SubmitMessage;
+    private long LastCartTotalRial, LastFacilityAmountRial, LastRemainingRial;
+    private int HumanReviewDays;
+    private string NationalId = "", BirthDate = "", CreditMobile = "";
+    private int OverallProgress;
+    private List<InquiryRun> InquiryRuns { get; set; } = new();
+    private List<CollateralRow> CollateralRows { get; set; } = new();
+    private List<PlanDocumentRequirement> PlanDocuments { get; set; } = new();
+    private PlanDefinition? SelectedPlanDef;
+    private CreditSnapshot? LastCreditSnapshot;
+    private List<PlanDefinition> FilteredPlanDefs { get; set; } = new();
+    private List<PlanRejectInfo> RejectedPlans { get; set; } = new();
+    private CollateralRow? EditingCollateral;
+
+    private List<InquiryInfo> InquiryCatalog { get; } = new()
+    {
+        new("هویت", "ثبت احوال", 0),
+        new("شاهکار", "اپراتور", 0),
+        new("تسهیلات", "بانک مرکزی", 15000),
+        new("چک برگشتی", "صیاد", 10000),
+        new("رتبه اعتباری", "اعتبارسنجی", 25000),
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        // ۱) الزام لاگین
+        if (!Auth.IsAuthenticated)
+        {
+            Nav.NavigateTo("login");
+            return;
+        }
+
+        // ۲) ورودی ویزارد: سبد خرید یا گروه کالا
+        IsFromCart = FromCartFlag == 1;
+        if (IsFromCart)
+        {
+            InputCart = WizardCart.FromCartService(Cart);
+            if (InputCart.IsEmpty)
+            {
+                _blocking = true;
+                _blockMessage = "سبد خرید خالی است. ابتدا کالا اضافه کنید.";
+                return;
+            }
+        }
+        else
+        {
+            // مسیر گروه کالا / ورود مستقیم — سبد را به ویزارد منتقل نکن
+            InputCart = new WizardCart();
+            if (string.IsNullOrWhiteSpace(CategoryCode) && CategoryId is null)
+            {
+                // اگر نه سبد و نه گروه کالا: اجازه با سبد خالی برای طرح عمومی
+                CategoryCode = null;
+            }
+            CategoryTitle = ResolveCategoryTitle(CategoryCode);
+        }
+
+        CreditMobile = Auth.Mobile ?? Auth.DisplayName ?? "";
+        CreditHistory.ApplyDemoProfile(Auth.Mobile);
+        InitCollaterals();
+
+        if (RequestId != Guid.Empty)
+        {
+            ActiveRequestId = RequestId;
+            await RestoreProgressAsync(RequestId);
+        }
+        else if (Auth.PersonId is Guid pid)
+        {
+            var r = await Api.CreateRequestAsync(pid);
+            if (r is not null)
+            {
+                ActiveRequestId = r.Id;
+                RequestNumber = r.RequestNumber;
+                // Soft-hold اقلام سبد (موجودی شرکت یا پارتنر)
+                var holdItems = InputCart.Items.Select(i => new {
+                    productId = i.ProductId,
+                    externalItemCode = (string?)null,
+                    title = i.Title,
+                    quantity = i.Quantity,
+                    unitPriceRial = i.UnitPriceToman * 10,
+                    isPartner = i.ProductId is null,
+                    partnerId = (Guid?)null
+                }).ToList();
+                await Api.HoldReservationsAsync(r.Id, pid, holdItems);
+                Nav.NavigateTo($"request/{r.Id}?fromCart=1", replace: true);
+            }
+        }
+
+        // شروع از اعتبارسنجی — پیام تناقض‌آمیز نمایش داده نمی‌شود؛
+        // کامپوننت PersonCreditCheck خودش بر اساس سابقه فاز درست را نشان می‌دهد.
+        CurrentStep = 1;
+        CreditPhase = 3;
+        Message = null;
+    }
+
+    private async Task RestoreProgressAsync(Guid rid)
+    {
+        var prog = await WizardProgress.LoadAsync(rid);
+        if (prog is null || prog.Step < 1) return;
+        // مراحل قدیم ۵تایی را به ۴تایی نگاشت کن (اگر Step ذخیره‌شده از نسخه قبل باشد)
+        CurrentStep = Math.Clamp(prog.Step >= 5 ? prog.Step - 1 : prog.Step, 1, 4);
+        CreditPhase = prog.CreditPhase > 0 ? prog.CreditPhase : 3;
+        if (prog.PlanId is Guid planId) SelectedPlanId = planId;
+        if (CurrentStep >= 2 && (Plans is null || Plans.Count == 0))
+            Plans = await Api.GetPlansAsync() ?? WizardDefaults.DemoPlans();
+        Message = $"ادامه از مرحله {CurrentStep}";
+        MsgOk = true;
+    }
+
+    private async Task AcceptCredit()
+    {
+        CreditHistory.ApplyDemoProfile(Auth.Mobile);
+        if (CreditHistory.AllValid)
+        {
+            await LoadPlansAndGo();
+            return;
+        }
+        CreditPhase = 1;
+        Message = "اطلاعات لازم برای استعلامات ناقص را وارد کنید.";
+        MsgOk = false;
+    }
+
+    private void RejectCredit()
+    {
+        Message = "بدون پذیرش امکان ادامه نیست.";
+        MsgOk = false;
+    }
+
+    private void BackToCredit()
+    {
+        CreditHistory.ApplyDemoProfile(Auth.Mobile);
+        CurrentStep = 1;
+        CreditPhase = 3;
+    }
+
+    private async Task LoadPlansAndGo()
+    {
+        Message = null;
+        // فیلتر طرح بر اساس گروه کالا (سبد یا پارامتر category) + نتایج استعلام
+        var cats = InputCart.Items.Select(i => i.CategoryCode ?? "").Where(c => c.Length > 0).ToList();
+        if (cats.Count == 0 && !string.IsNullOrWhiteSpace(CategoryCode))
+            cats = new List<string> { CategoryCode! };
+        LastCreditSnapshot ??= BuildCreditSnapshotFromHistory();
+        var cartRial = IsFromCart ? InputCart.TotalFinalToman * 10 : (long?)null;
+        var (accepted, rejected) = PlanCatalog.FilterWithReasons(cats, LastCreditSnapshot, cartRial);
+        FilteredPlanDefs = accepted;
+        RejectedPlans = rejected;
+        Plans = FilteredPlanDefs.Select(p => p.ToDto()).ToList();
+        if (Plans.Count == 0)
+        {
+            // حداقل طرح عمومی را نگه دار
+            var general = PlanCatalog.All.FirstOrDefault(x => x.AllowedCategoryCodes.Count == 0);
+            if (general is not null)
+            {
+                FilteredPlanDefs = new List<PlanDefinition> { general };
+                Plans = FilteredPlanDefs.Select(p => p.ToDto()).ToList();
+            }
+            else
+            {
+                Plans = await Api.GetPlansAsync() ?? new();
+                if (Plans.Count == 0)
+                    Plans = WizardDefaults.DemoPlansForCategories(cats.Where(c => c != null)!);
+            }
+        }
+        CurrentStep = 2;
+        await Task.CompletedTask;
+    }
+
+    /// <summary>ساخت اسنپ‌شات اعتباری از سابقه/نتیجه استعلام برای فیلتر طرح</summary>
+    private CreditSnapshot BuildCreditSnapshotFromHistory()
+    {
+        CreditHistory.ApplyDemoProfile(Auth.Mobile);
+        var snap = new CreditSnapshot { InquiriesCompleted = CreditHistory.AllValid || CreditHistory.HasAnyHistory };
+        // دمو: از پروفایل موبایل
+        var m = Auth.Mobile ?? "";
+        if (m.EndsWith("9"))
+        {
+            snap.CreditScore = "A";
+            snap.OverdueFacilityCount = 0;
+            snap.OverdueAmountRial = 0;
+            snap.HasBouncedCheque = false;
+            snap.HasOpenLeasingCase = false;
+            snap.InquiriesCompleted = true;
+        }
+        else if (m.EndsWith("5") || m.EndsWith("7"))
+        {
+            snap.CreditScore = "B";
+            snap.OverdueFacilityCount = 2;
+            snap.OverdueAmountRial = 150_000_000;
+            snap.HasBouncedCheque = false;
+            snap.HasOpenLeasingCase = false;
+            snap.InquiriesCompleted = true;
+        }
+        else
+        {
+            snap.CreditScore = "C";
+            snap.OverdueFacilityCount = 4;
+            snap.OverdueAmountRial = 400_000_000;
+            snap.HasBouncedCheque = true;
+            snap.HasOpenLeasingCase = true;
+            snap.InquiriesCompleted = true;
+        }
+        return snap;
+    }
+
+    private void SelectPlan(Guid id)
+    {
+        SelectedPlanId = id;
+        SelectedPlanDef = FilteredPlanDefs.FirstOrDefault(p => p.Id == id)
+                          ?? PlanCatalog.Get(id);
+        // تضامین و مدارک دقیقاً از روی طرح انتخابی
+        if (SelectedPlanDef is not null)
+        {
+            CollateralRows = PlanCatalog.BuildCollateralRows(SelectedPlanDef);
+            PlanDocuments = SelectedPlanDef.Documents
+                .Select(d => new PlanDocumentRequirement
+                {
+                    DocumentType = d.DocumentType,
+                    Title = d.Title,
+                    IsMandatory = d.IsMandatory
+                }).ToList();
+        }
+        else
+        {
+            InitCollaterals();
+            var plan = Plans?.FirstOrDefault(p => p.Id == id);
+            PlanDocuments = WizardDefaults.DocumentsForPlan(plan?.Title);
+        }
+    }
+
+    
+    private static string? ResolveCategoryTitle(string? code) => code?.ToUpperInvariant() switch
+    {
+        "HOME" => "لوازم خانگی",
+        "CAR-DOM" => "خودرو سواری",
+        "CAR-WORK" => "خودرو کار",
+        "CAR-FOR" => "خودرو خارجی",
+        "OFFICE" => "تجهیزات اداری",
+        "DIGITAL" => "لوازم دیجیتال",
+        "GOLD" => "طلا و جواهر",
+        "MEDICAL" => "تجهیزات پزشکی",
+        _ => code
+    };
+
+    private void InitCollaterals()
+    {
+        CollateralRows = WizardDefaults.DefaultCollaterals();
+    }
+
+    private void EditCollateral(CollateralRow g) => EditingCollateral = g;
+    private void SaveCollateralEdit()
+    {
+        if (EditingCollateral is null) return;
+        if (EditingCollateral.Type.Contains("ملک"))
+        {
+            if (!EditingCollateral.AddressVerified || !EditingCollateral.DeedVerified)
+            {
+                Message = "ابتدا استعلام ملک را انجام دهید.";
+                MsgOk = false;
+                return;
+            }
+        }
+        if (EditingCollateral.Type.Contains("چک") && string.IsNullOrEmpty(EditingCollateral.ChequeFileName))
+        {
+            Message = "تصویر چک را بارگذاری کنید.";
+            MsgOk = false;
+            return;
+        }
+        EditingCollateral.Status = "ثبت‌شده";
+        EditingCollateral.Result = "تکمیل";
+        EditingCollateral.IsComplete = true;
+        EditingCollateral = null;
+        Message = null;
+    }
+
+    private async Task RunInquiries()
+    {
+        if (string.IsNullOrWhiteSpace(NationalId) || NationalId.Length < 10)
+        {
+            Message = "کد ملی نامعتبر"; MsgOk = false; return;
+        }
+        Busy = true; CreditPhase = 2; InquiriesFinished = false;
+        InquiryRuns = InquiryCatalog.Select(q => new InquiryRun { Title = q.Title, Status = "صف", Percent = 0, Result = "—" }).ToList();
+        StateHasChanged();
+        for (var i = 0; i < InquiryRuns.Count; i++)
+        {
+            InquiryRuns[i].Status = "اجرا";
+            for (var p = 25; p <= 100; p += 25)
+            {
+                await Task.Delay(80);
+                InquiryRuns[i].Percent = p;
+                OverallProgress = (int)(((i + p / 100.0) / InquiryRuns.Count) * 100);
+                StateHasChanged();
+            }
+            InquiryRuns[i].Status = "انجام";
+            InquiryRuns[i].Result = "موفق";
+        }
+        CreditHistory.MarkAllValid();
+        InquiriesFinished = true; Busy = false; MsgOk = true;
+        Message = "اعتبارسنجی موفق";
+    }
+
+    private async Task SaveDraft()
+    {
+        if (ActiveRequestId is not Guid rid || rid == Guid.Empty)
+        {
+            Message = "شناسه درخواست مشخص نیست."; MsgOk = false; return;
+        }
+        await WizardProgress.SaveAsync(rid, new WizardProgress
+        {
+            Step = CurrentStep,
+            CreditPhase = CreditPhase,
+            PlanId = SelectedPlanId,
+            ProductId = InputCart.Items.FirstOrDefault()?.ProductId
+        });
+        Message = $"مرحله {CurrentStep} ذخیره شد.";
+        MsgOk = true;
+    }
+
+    private async Task Submit()
+    {
+        if (ActiveRequestId is null) return;
+        var missingDocs = PlanDocuments.Where(d => d.IsMandatory && !d.Uploaded && string.IsNullOrEmpty(d.FileName)).ToList();
+        if (missingDocs.Count > 0)
+        {
+            Message = "مدارک الزامی ناقص است: " + string.Join("، ", missingDocs.Select(d => d.Title));
+            MsgOk = false;
+            return;
+        }
+        if (!CollateralsComplete)
+        {
+            Message = "تضامین طرح هنوز کامل نشده است.";
+            MsgOk = false;
+            return;
+        }
+        Busy = true;
+        try
+        {
+            long cartRial = IsFromCart ? InputCart.TotalFinalToman * 10 : 0;
+            long facilityRial = 0;
+            if (SelectedPlanDef?.MaxPercentageOfInvoice is decimal pct && cartRial > 0)
+                facilityRial = (long)(cartRial * (pct / 100m));
+            else if (cartRial > 0)
+                facilityRial = (long)(cartRial * 0.7m);
+
+            var result = await Api.SubmitRequestAsync(ActiveRequestId.Value, cartRial, facilityRial);
+            Cart.Clear();
+            Submitted = true;
+            if (result is not null)
+            {
+                RequestNumber = result.RequestNumber ?? RequestNumber;
+                SubmitMessage = result.Message;
+                RequiresImmediatePayment = result.RequiresImmediatePayment;
+                LastCartTotalRial = result.CartTotalRial;
+                LastFacilityAmountRial = result.FacilityAmountRial;
+                LastRemainingRial = result.RemainingPayableRial;
+                HumanReviewDays = result.HumanReviewDays;
+            }
+            else
+            {
+                SubmitMessage = "درخواست ثبت شد. پرونده برای بررسی ارسال شد.";
+            }
+            MsgOk = true;
+        }
+        catch (Exception ex) { Message = ex.Message; MsgOk = false; }
+        finally { Busy = false; }
+    }
+
+    private void GoPayRemaining()
+    {
+        if (ActiveRequestId is Guid id)
+            Nav.NavigateTo($"checkout/remaining?requestId={id}&amount={LastRemainingRial}");
+    }
+
+
+    private string? CreditNationalId;
+    private string? CreditBirthDate;
+    private string CreditReturnUrl
+    {
+        get
+        {
+            var q = new List<string>();
+            if (IsFromCart) q.Add("fromCart=1");
+            if (!string.IsNullOrEmpty(CategoryCode)) q.Add("categoryCode=" + Uri.EscapeDataString(CategoryCode));
+            if (CategoryId is Guid cid) q.Add("categoryId=" + cid);
+            var qs = q.Count > 0 ? "?" + string.Join("&", q) : "";
+            return ActiveRequestId is Guid id ? $"request/{id}{qs}" : $"request/new{qs}";
+        }
+    }
+
+    private List<InquiryDefinitionItem> BuildInquiryParams()
+    {
+        CreditHistory.ApplyDemoProfile(Auth.Mobile);
+        var hist = CreditHistory.Items.ToDictionary(x => x.Code, x => x);
+        InquiryDefinitionItem Map(string code, string title, string source, long cost, string api)
+        {
+            hist.TryGetValue(code, out var h);
+            return new InquiryDefinitionItem
+            {
+                Code = code, Title = title, Source = source, CostRial = cost,
+                Validity = h?.Validity ?? InquiryValidity.NotDone,
+                PreviousResult = h?.ResultSummary, CompletedAt = h?.CompletedAt, ApiKind = api
+            };
+        }
+        return new List<InquiryDefinitionItem>
+        {
+            Map("CIVIL_REGISTRY", "اطلاعات شناسنامه‌ای و عکس", "ثبت احوال", 120_000, "CivilRegistry"),
+            Map("SHAHKAR", "انطباق موبایل و کد ملی", "سامانه CRA / شاهکار", 85_000, "Shahkar"),
+            Map("CREDIT_GRADE", "درجه اعتباری شخص", "بانک مرکزی", 750_000, "CreditGrade"),
+            Map("FACILITY_SUMMARY", "خلاصه وضعیت تسهیلات", "بانک مرکزی", 450_000, "FacilitySummary"),
+            Map("BOUNCED_CHEQUE", "چک برگشتی", "صیاد / بانک مرکزی", 200_000, "BouncedCheque"),
+            Map("INTERNAL_LEASING", "پرونده باز لیزینگ", "لیزینگ داخلی", 0, "InternalLeasing"),
+            Map("IDENTITY", "اعتبارسنجی الگوریتمی کد ملی", "داخلی", 0, "NationalIdCheck"),
+        };
+    }
+
+    private async Task OnCreditCompleted(PersonCreditCheckResult result)
+    {
+        if (result.AllSucceeded)
+        {
+            CreditHistory.MarkAllValid();
+            Message = null;
+            LastCreditSnapshot = BuildCreditSnapshotFromHistory();
+            LastCreditSnapshot.InquiriesCompleted = true;
+            await LoadPlansAndGo();
+        }
+        else
+        {
+            Message = "اعتبارسنجی کامل نشد.";
+            MsgOk = false;
+        }
+    }
+
+
+    private bool CollateralsComplete => CollateralRows.Count > 0 && CollateralRows.All(c => c.IsComplete);
+    private bool DocumentsComplete => PlanDocuments.Count == 0 || PlanDocuments.Where(d => d.IsMandatory).All(d => d.Uploaded);
+
+    private void GoStep(int step) { Message = null; CurrentStep = step; }
+    private void GoToCollaterals() { Message = null; CurrentStep = 3; }
+
+    private List<InquiryDefinitionItem> BuildGuarantorInquiries() => BuildInquiryParams();
+
+    private Task OnGuarantorCreditDone(PersonCreditCheckResult r)
+    {
+        if (EditingCollateral is null) return Task.CompletedTask;
+        if (!r.AllSucceeded) { Message = "اعتبارسنجی ضامن کامل نشد."; MsgOk = false; return Task.CompletedTask; }
+        EditingCollateral.Title = r.Mobile;
+        EditingCollateral.Status = "تأیید شده";
+        EditingCollateral.Result = "اعتبارسنجی موفق";
+        EditingCollateral.IsComplete = true;
+        EditingCollateral = null;
+        Message = null;
+        return Task.CompletedTask;
+    }
+
+    private void VerifyProperty()
+    {
+        if (EditingCollateral is null) return;
+        if (string.IsNullOrWhiteSpace(EditingCollateral.PostalCode) || string.IsNullOrWhiteSpace(EditingCollateral.Address))
+        { Message = "کد پستی و آدرس را وارد کنید."; MsgOk = false; return; }
+        EditingCollateral.AddressVerified = true;
+        EditingCollateral.DeedVerified = true;
+        EditingCollateral.Title = EditingCollateral.Address;
+        Message = null;
+    }
+
+    private async Task OnChequeInput(InputFileChangeEventArgs e)
+    {
+        if (EditingCollateral is null) return;
+        var f = e.File; if (f is null) return;
+        EditingCollateral.ChequeFileName = f.Name;
+        EditingCollateral.Title = f.Name;
+        await Task.CompletedTask;
+    }
+
+    private async Task OnPlanDocInput(InputFileChangeEventArgs e, PlanDocumentRequirement doc)
+    {
+        var f = e.File; if (f is null) return;
+        doc.FileName = f.Name; doc.Uploaded = true;
+        await Task.CompletedTask;
+    }
+
+    private void GoDash() => Nav.NavigateTo("dashboard?tab=requests");
+
+    private static string InquiryRowClass(InquiryValidity v) => v switch
+    {
+        InquiryValidity.Valid => "table-success",
+        InquiryValidity.Expired => "table-warning",
+        InquiryValidity.Failed => "table-danger",
+        _ => ""
+    };
+    private static string InquiryBadgeClass(InquiryValidity v) => v switch
+    {
+        InquiryValidity.Valid => "bg-success",
+        InquiryValidity.Expired => "bg-warning text-dark",
+        InquiryValidity.Failed => "bg-danger",
+        _ => "bg-secondary"
+    };
+
+    private record InquiryInfo(string Title, string Source, long Cost);
+}

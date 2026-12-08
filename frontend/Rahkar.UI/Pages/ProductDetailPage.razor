@@ -1,0 +1,200 @@
+@*
+  صفحه معرفی کالا.
+  ابتدا از API بارگذاری می‌شود؛ در صورت 404 از کاتالوگ محلی (دمو) استفاده می‌کند.
+*@
+@page "/product/{ProductId:guid}"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject ProductCatalog Catalog
+@inject CartService Cart
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+@if (_loading)
+{
+    <div class="text-center py-5 text-muted">بارگذاری...</div>
+}
+else if (_local is null && _api is null)
+{
+    <div class="alert alert-warning">کالا یافت نشد.</div>
+    <a href="" class="btn btn-outline-secondary btn-sm">بازگشت</a>
+}
+else
+{
+    <div class="row g-3">
+        <div class="col-12 col-md-6">
+            <div class="detail-gallery">
+                @if (_images.Count > 0)
+                {
+                    <img src="@_images[_img]" alt="@_title" class="main-img" />
+                    @if (_images.Count > 1)
+                    {
+                        <div class="thumbs">
+                            @for (var i = 0; i < _images.Count; i++)
+                            {
+                                var idx = i;
+                                <button type="button" class="thumb @(_img==idx?"on":"")" @onclick="() => _img = idx">
+                                    <img src="@_images[idx]" alt="" />
+                                </button>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+        <div class="col-12 col-md-6">
+            <div class="text-muted small">@(_category)</div>
+            <h4 class="text-danger mb-2">@_title</h4>
+            @if (!string.IsNullOrEmpty(_brand))
+            {
+                <div class="mb-2"><span class="badge bg-secondary">@_brand</span></div>
+            }
+            <div class="mb-3">
+                @if (_discount > 0)
+                {
+                    <div class="fs-5 fw-bold text-danger">@FormatToman(_finalPrice)</div>
+                    <div class="text-muted text-decoration-line-through small">@FormatToman(_price)</div>
+                    <span class="badge bg-danger">@_discount٪ تخفیف</span>
+                }
+                else
+                {
+                    <div class="fs-5 fw-bold">@FormatToman(_price)</div>
+                }
+            </div>
+            @if (!string.IsNullOrEmpty(_modelYear))
+            {
+                <div class="small mb-1">مدل: @_modelYear</div>
+            }
+            @if (!string.IsNullOrEmpty(_color) && _color != "—")
+            {
+                <div class="small mb-1">رنگ: @_color</div>
+            }
+            <p class="text-muted">@(_description)</p>
+            @if (!string.IsNullOrEmpty(_msg)) { <div class="alert alert-warning py-2">@_msg</div> }
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                <button class="btn btn-danger" @onclick="AddCart"><i class="fa-solid fa-cart-plus me-1"></i>افزودن به سبد</button>
+                <button class="btn btn-outline-danger" @onclick="Facility">درخواست تسهیلات</button>
+                @if (!string.IsNullOrEmpty(_external))
+                {
+                    <a class="btn btn-outline-secondary" href="@_external" target="_blank" rel="noopener">صفحه عرضه‌کننده</a>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (_api?.Attributes is { Count: > 0 })
+    {
+        <h5 class="mt-4 mb-3">مشخصات فنی</h5>
+        <div class="table-responsive wf-card">
+            <table class="table table-striped mb-0">
+                <tbody>
+                    @foreach (var a in _api.Attributes)
+                    {
+                        <tr>
+                            <th style="width:40%">@a.Title</th>
+                            <td>@(a.DisplayValue ?? a.ValueText ?? "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+<style>
+    .detail-gallery .main-img { width: 100%; max-height: 360px; object-fit: contain; background: #f9fafb; border-radius: 12px; }
+    .thumbs { display: flex; gap: .4rem; margin-top: .5rem; overflow-x: auto; }
+    .thumb { border: 2px solid transparent; padding: 0; border-radius: 8px; background: none; width: 64px; height: 48px; overflow: hidden; }
+    .thumb.on { border-color: #c8102e; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; }
+</style>
+
+@code {
+    [Parameter] public Guid ProductId { get; set; }
+
+    private ProductDetailDto? _api;
+    private ProductItem? _local;
+    private bool _loading = true;
+    private int _img;
+    private string? _msg;
+
+    private string _title = "", _category = "", _brand = "", _description = "", _modelYear = "", _color = "", _external = "";
+    private long _price, _finalPrice;
+    private int _discount;
+    private List<string> _images = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _loading = true;
+        _api = null;
+        _local = null;
+        try
+        {
+            _api = await Api.GetProductAsync(ProductId);
+        }
+        catch
+        {
+            _api = null;
+        }
+
+        if (_api is not null)
+        {
+            _title = _api.Title;
+            _category = _api.CategoryTitle ?? _api.CategoryCode ?? "";
+            _brand = _api.Brand ?? "";
+            _description = _api.Description ?? "";
+            _modelYear = _api.ModelYear?.ToString() ?? "";
+            _color = _api.ColorName ?? "";
+            _external = _api.ExternalUrl ?? "";
+            _price = (long)((_api.Price ?? 0) / 10);
+            _discount = _api.IsAmazing ? 12 : 0;
+            _finalPrice = _discount > 0 ? _price * (100 - _discount) / 100 : _price;
+            _images = _api.Media?.Where(m => m.MediaType == "Image").Select(m => m.Url).ToList()
+                      ?? new List<string>();
+        }
+        else
+        {
+            _local = Catalog.All.FirstOrDefault(p => p.Id == ProductId);
+            if (_local is not null)
+            {
+                _title = _local.Title;
+                _category = _local.CategoryCode;
+                _brand = _local.Brand ?? "";
+                _description = "مشخصات کامل این کالا از کاتالوگ محلی نمایش داده شده است.";
+                _modelYear = _local.ModelYear ?? "";
+                _color = _local.Color ?? "";
+                _external = _local.ExternalUrl ?? "";
+                _price = _local.PriceToman;
+                _discount = _local.DiscountPercent;
+                _finalPrice = _local.FinalPriceToman;
+                _images = _local.ImageUrls.ToList();
+            }
+        }
+        _loading = false;
+    }
+
+    private void AddCart()
+    {
+        if (_local is not null)
+        {
+            Cart.Add(_local);
+            _msg = "به سبد خرید اضافه شد.";
+            return;
+        }
+        if (_api is null) return;
+        var imgs = _images.ToArray();
+        Cart.Add(new ProductItem(_api.Id, _api.CategoryCode ?? "", _api.Title, _api.ModelYear?.ToString(), _api.ColorName,
+            (long)((_api.Price ?? 0) / 10), imgs, _api.ExternalUrl, _api.Brand, _api.IsAmazing, _api.IsForYou, _api.IsClearance, _discount));
+        _msg = "به سبد خرید اضافه شد.";
+    }
+
+    private void Facility()
+    {
+        AddCart();
+        if (Auth.IsAuthenticated) Nav.NavigateTo("request/new?fromCart=1");
+    }
+
+    private static string FormatToman(long t) => t >= 1_000_000_000
+        ? $"{t / 1_000_000_000.0:0.##} میلیارد تومان"
+        : t >= 1_000_000 ? $"{t / 1_000_000.0:0.##} میلیون تومان" : $"{t:N0} تومان";
+}

@@ -1,0 +1,62 @@
+@page "/login"
+@layout AdminLayout
+@inject AdminApiClient Api
+@inject AdminAuthState Auth
+@inject NavigationManager Nav
+
+<div class="login-box">
+    <h5 class="mb-3">ورود مدیر</h5>
+    @if (!string.IsNullOrEmpty(Msg))
+    {
+        <div class="alert alert-@(Ok?"success":"danger") py-2">@Msg</div>
+    }
+    @if (!OtpSent)
+    {
+        <input class="form-control mb-2" dir="ltr" placeholder="09xxxxxxxxx" @bind="Mobile" maxlength="11" />
+        <button class="btn btn-danger w-100" disabled="@Busy" @onclick="Send">دریافت کد</button>
+    }
+    else
+    {
+        <div class="small text-muted mb-1" dir="ltr">@Mobile</div>
+        <input class="form-control mb-2" dir="ltr" placeholder="کد ۶ رقمی" @bind="Otp" maxlength="6" />
+        <button class="btn btn-danger w-100" disabled="@Busy" @onclick="Verify">ورود</button>
+    }
+</div>
+<style>
+    .login-box { max-width: 360px; margin: 2rem auto; background:#fff; border-radius:14px; padding:1.5rem; border:1px solid #e5e7eb; }
+</style>
+@code {
+    string Mobile = "", Otp = "";
+    bool OtpSent, Busy, Ok;
+    string? Msg;
+
+    async Task Send()
+    {
+        Busy = true; Msg = null;
+        try
+        {
+            var (ok, m) = await Api.SendOtpAsync(Mobile);
+            Ok = ok; OtpSent = ok; Msg = ok ? "کد ارسال شد (کنسول API)" : m;
+        }
+        catch (Exception ex) { Ok = false; Msg = ex.Message; }
+        finally { Busy = false; }
+    }
+
+    async Task Verify()
+    {
+        Busy = true; Msg = null;
+        try
+        {
+            var (ok, token, m) = await Api.LoginAsync(Mobile, Otp);
+            if (ok && token is not null)
+            {
+                Auth.SetSession(token, Mobile);
+                Api.SetToken(token);
+                Nav.NavigateTo("");
+            }
+            else { Ok = false; Msg = m ?? "کد نادرست"; }
+        }
+        catch (Exception ex) { Ok = false; Msg = ex.Message; }
+        finally { Busy = false; }
+    }
+}

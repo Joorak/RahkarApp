@@ -1,0 +1,17 @@
+@using Rahkar.UI.Layout
+@using Rahkar.UI.Pages
+
+<BootstrapBlazorRoot>
+    <Router AppAssembly="@typeof(App).Assembly"
+            AdditionalAssemblies="new[] { typeof(HomePage).Assembly }">
+        <Found Context="routeData">
+            <RouteView RouteData="@routeData" DefaultLayout="@typeof(SharedLayout)" />
+            <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+        </Found>
+        <NotFound>
+            <LayoutView Layout="@typeof(SharedLayout)">
+                <p class="p-4">صفحه یافت نشد.</p>
+            </LayoutView>
+        </NotFound>
+    </Router>
+</BootstrapBlazorRoot>

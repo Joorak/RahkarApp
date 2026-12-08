@@ -1,0 +1,111 @@
+@*
+  بازیابی و ذخیره نشست در localStorage.
+  همیشه پس از لاگین ذخیره می‌شود (نه فقط با «مرا به خاطر بسپار»).
+  با رویداد storage بین زبانه‌ها همگام می‌شود.
+*@
+@inject AuthState Auth
+@inject IJSRuntime JS
+@implements IDisposable
+
+@code {
+    private bool _listening;
+    private DotNetObjectReference<AuthPersist>? _ref;
+
+    protected override void OnInitialized()
+    {
+        Auth.Changed += OnAuthChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("localStorage.getItem", AuthState.StorageKey);
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                var s = System.Text.Json.JsonSerializer.Deserialize<AuthState.StoredSession>(json);
+                if (s?.Token is { Length: > 0 } && s.ExpiresAt > DateTimeOffset.UtcNow)
+                    Auth.Restore(s.Token, s.Mobile, s.DisplayName, s.PersonId, s.ExpiresAt);
+                else
+                    await JS.InvokeVoidAsync("localStorage.removeItem", AuthState.StorageKey);
+            }
+        }
+        catch { /* ignore */ }
+        finally
+        {
+            Auth.MarkHydrated();
+        }
+
+        try
+        {
+            _ref = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("eval", """
+                if (!window.__rahkarAuthStorageHook) {
+                  window.__rahkarAuthStorageHook = true;
+                  window.addEventListener('storage', function (e) {
+                    if (e.key === 'rahkar_auth_v1' && window.__rahkarAuthDotNet) {
+                      window.__rahkarAuthDotNet.invokeMethodAsync('OnStorageChanged', e.newValue);
+                    }
+                  });
+                }
+                """);
+            await JS.InvokeVoidAsync("eval", "window.__rahkarAuthDotNet = arguments[0];", _ref);
+            _listening = true;
+        }
+        catch { /* WASM/Server may differ */ }
+    }
+
+    [JSInvokable]
+    public void OnStorageChanged(string? newValue)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(newValue))
+            {
+                Auth.Clear();
+                Auth.MarkHydrated();
+                return;
+            }
+            var s = System.Text.Json.JsonSerializer.Deserialize<AuthState.StoredSession>(newValue);
+            if (s?.Token is { Length: > 0 } && s.ExpiresAt > DateTimeOffset.UtcNow)
+                Auth.Restore(s.Token, s.Mobile, s.DisplayName, s.PersonId, s.ExpiresAt);
+            else
+            {
+                Auth.Clear();
+                Auth.MarkHydrated();
+            }
+        }
+        catch { }
+    }
+
+    private async void OnAuthChanged()
+    {
+        try
+        {
+            if (!Auth.IsHydrated) return;
+            if (string.IsNullOrEmpty(Auth.Token) || Auth.ExpiresAt is null || Auth.ExpiresAt <= DateTimeOffset.UtcNow)
+            {
+                await JS.InvokeVoidAsync("localStorage.removeItem", AuthState.StorageKey);
+                return;
+            }
+            var payload = new AuthState.StoredSession
+            {
+                Token = Auth.Token,
+                Mobile = Auth.Mobile,
+                DisplayName = Auth.DisplayName,
+                PersonId = Auth.PersonId,
+                ExpiresAt = Auth.ExpiresAt.Value
+            };
+            var json = System.Text.Json.JsonSerializer.Serialize(payload);
+            await JS.InvokeVoidAsync("localStorage.setItem", AuthState.StorageKey, json);
+        }
+        catch { }
+    }
+
+    public void Dispose()
+    {
+        Auth.Changed -= OnAuthChanged;
+        _ref?.Dispose();
+    }
+}
