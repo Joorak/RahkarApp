@@ -86,6 +86,9 @@ public class RahkarApiClient
         return res.IsSuccessStatusCode;
     }
 
+    public Task<ContractPrintDto?> GetContractPrintAsync(Guid requestId)
+        => _http.GetFromJsonAsync<ContractPrintDto>($"/api/requests/{requestId}/contract-print", JsonOpts);
+
     public Task<List<RequestDto>?> GetCustomerRequestsAsync(Guid customerId)
         => _http.GetFromJsonAsync<List<RequestDto>>($"/api/requests/customer/{customerId}", JsonOpts);
 
@@ -274,3 +277,6 @@ public record ContractDocDto(
     Guid Id, string? Title, string? FileUrl, string? ContentType, long FileSizeBytes,
     bool IsElectronicallySigned, string? SignatureProvider, string? SignatureTrackingCode,
     DateTime? SignedAtUtc, string? SignerFullName, string? SignerNationalId);
+
+public record ContractPrintDto(
+    string? Title, string? Html, string? RequestNumber, bool Signed, string? SignatureCode);

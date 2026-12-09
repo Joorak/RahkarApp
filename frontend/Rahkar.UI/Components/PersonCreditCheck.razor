@@ -176,7 +176,7 @@
                     <button type="button" class="btn btn-outline-secondary" @onclick="RetryRun">تلاش مجدد</button>
                 }
                 <button type="button" class="btn btn-danger" disabled="@(!_result.AllSucceeded)" @onclick="Finish">
-                    ادامه به انتخاب طرح
+                    @(string.IsNullOrWhiteSpace(CompleteButtonText) ? "ادامه" : CompleteButtonText)
                 </button>
             </div>
         }
@@ -205,6 +205,10 @@
     [Parameter, EditorRequired] public string PaymentGatewayUrl { get; set; } = "/gateway/pay";
     [Parameter, EditorRequired] public List<InquiryDefinitionItem> Inquiries { get; set; } = new();
     [Parameter] public string? ReturnUrl { get; set; }
+    /// <summary>متن دکمه پایان (پیش‌فرض: ادامه)</summary>
+    [Parameter] public string? CompleteButtonText { get; set; }
+    /// <summary>اگر true باشد پس از اتمام فقط callback صدا زده می‌شود و به درگاه/مسیر دیگری هدایت نمی‌شود</summary>
+    [Parameter] public bool EmbedMode { get; set; }
     [Parameter] public EventCallback<PersonCreditCheckResult> OnCompleted { get; set; }
 
     [SupplyParameterFromQuery(Name = "payment")] public string? PaymentStatus { get; set; }
@@ -241,8 +245,10 @@
         _allValid = _items.Count > 0 && _items.All(i => i.Validity == InquiryValidity.Valid);
         RecalcPayable();
 
-        // فقط بدون سابقه → فرم ورود؛ در غیر این صورت مستقیم رضایت/لیست
-        if (!_hasAnyHistory)
+        // اگر کدملی یا تاریخ تولد خالی باشد حتماً فرم ورود؛ وگرنه با سابقه → رضایت
+        var identityMissing = string.IsNullOrWhiteSpace(_nationalId) || string.IsNullOrWhiteSpace(_birthDate)
+                              || string.IsNullOrWhiteSpace(_mobile);
+        if (!_hasAnyHistory || identityMissing)
         {
             _phase = Phase.DataEntry;
             _startedFromDataEntry = true;
@@ -285,14 +291,19 @@
     private void GoConsent()
     {
         ErrorMessage = null;
+        if (string.IsNullOrWhiteSpace(_nationalId) || _nationalId.Length != 10)
+        {
+            ErrorMessage = "کد ملی الزامی و باید ۱۰ رقم باشد.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(_birthDate))
+        {
+            ErrorMessage = "تاریخ تولد الزامی است.";
+            return;
+        }
         if (string.IsNullOrWhiteSpace(_mobile) || _mobile.Length != 11 || !_mobile.StartsWith("09"))
         {
             ErrorMessage = "شماره موبایل الزامی و باید ۱۱ رقم با ۰۹ باشد.";
-            return;
-        }
-        if (!string.IsNullOrWhiteSpace(_nationalId) && _nationalId.Length != 10)
-        {
-            ErrorMessage = "کد ملی باید ۱۰ رقم باشد.";
             return;
         }
         if (_items.Count == 0)
@@ -348,11 +359,10 @@
         }
         catch { }
 
+        // returnUrl را کامل نگه دار (شامل step=2 و سایر query) تا پس از درگاه به همان مرحله برگردد
         var returnUrl = string.IsNullOrWhiteSpace(ReturnUrl)
             ? Nav.ToBaseRelativePath(Nav.Uri)
             : ReturnUrl!;
-        var qIndex = returnUrl.IndexOf('?');
-        if (qIndex >= 0) returnUrl = returnUrl[..qIndex];
 
         var gw = PaymentGatewayUrl.TrimStart('/');
         Nav.NavigateTo(

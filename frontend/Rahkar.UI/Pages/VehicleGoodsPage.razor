@@ -5,6 +5,11 @@
 @inject NavigationManager Nav
 
 <div class="container py-3" style="max-width:640px">
+    <div class="mb-2">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick='() => Nav.NavigateTo("dashboard?tab=requests")'>
+            <i class="fa-solid fa-arrow-right"></i> بازگشت
+        </button>
+    </div>
     <h5 class="text-danger mb-3">ثبت مشخصات خودرو سواری</h5>
     <p class="small text-muted">
         مشخصات خودرو و تماس مالک را وارد کنید. قیمت اعلامی مالک تا تأیید کارشناس به‌صورت حدودی در محاسبه اقساط استفاده می‌شود.

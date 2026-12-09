@@ -252,6 +252,7 @@ public static class DbSeeder
         var schemaOk = await TableExistsAsync(db, "InquiryPackages")
                        && await TableExistsAsync(db, "CustomerMessages")
                        && await TableExistsAsync(db, "ContractDocuments")
+                       && await TableExistsAsync(db, "ContractTemplates")
                        && await ColumnExistsAsync(db, "FacilityPlans", "InquiryPackageId");
         if (!schemaOk)
         {
@@ -1180,6 +1181,46 @@ public static class DbSeeder
             new RequestStatusLog { RequestId = reqCredit.Id, FromStatus = RequestStatus.Draft, ToStatus = RequestStatus.CreditChecking, Description = "ورود به اعتبارسنجی", ChangedBy = "Customer" },
             new RequestStatusLog { RequestId = reqCollateral.Id, FromStatus = RequestStatus.CreditChecking, ToStatus = RequestStatus.PendingGuarantor, Description = "ورود به مرحله تضامین", ChangedBy = "Customer" }
         );
+
+        // —— قالب قرارداد پیش‌فرض ——
+        if (!await db.ContractTemplates.AnyAsync())
+        {
+            db.ContractTemplates.Add(new ContractTemplate
+            {
+                Code = "DEFAULT",
+                Title = "قرارداد تسهیلات کالایی راهکار",
+                PlanId = planHome.Id,
+                BodyTemplate = @"
+<div style='font-family:Tahoma;direction:rtl;line-height:1.9;padding:24px'>
+  <h2 style='text-align:center;color:#be123c'>قرارداد تسهیلات</h2>
+  <p>این قرارداد بین شرکت <strong>راهکار</strong> (تسهیلات‌دهنده) و آقای/خانم
+  <strong>{{CustomerName}}</strong> به شماره ملی <strong>{{NationalId}}</strong>
+  و موبایل <strong>{{Mobile}}</strong> منعقد می‌گردد.</p>
+  <p>شماره درخواست: <strong>{{RequestNumber}}</strong><br/>
+  طرح تسهیلات: <strong>{{PlanTitle}}</strong><br/>
+  مبلغ تسهیلات: <strong>{{FacilityAmount}}</strong> ریال<br/>
+  تعداد اقساط: <strong>{{InstallmentCount}}</strong> · نرخ سود: <strong>{{InterestRate}}</strong>٪</p>
+  <p>مشتری متعهد است اقساط را در سررسیدهای مقرر پرداخت نماید. این نسخه با امضای الکترونیک
+  به شماره پیگیری <strong>{{SignatureCode}}</strong> معتبر است.</p>
+  <p style='margin-top:48px'>تاریخ قرارداد: {{ContractDate}}</p>
+  <p>امضا الکترونیک مشتری: ........................</p>
+</div>"
+            });
+            db.ContractTemplates.Add(new ContractTemplate
+            {
+                Code = "CAR-DEFAULT",
+                Title = "قرارداد تسهیلات خودرو",
+                PlanId = planCarUsed.Id,
+                BodyTemplate = @"
+<div style='font-family:Tahoma;direction:rtl;line-height:1.9;padding:24px'>
+  <h2 style='text-align:center'>قرارداد تسهیلات خودرو</h2>
+  <p>مشتری <strong>{{CustomerName}}</strong> (کدملی {{NationalId}}) طبق طرح
+  <strong>{{PlanTitle}}</strong> مبلغ <strong>{{FacilityAmount}}</strong> ریال تسهیلات دریافت می‌کند.</p>
+  <p>شماره درخواست {{RequestNumber}} · اقساط {{InstallmentCount}} ماهه با نرخ {{InterestRate}}٪</p>
+  <p>امضای الکترونیک: {{SignatureCode}} · تاریخ: {{ContractDate}}</p>
+</div>"
+            });
+        }
 
         // —— پیام‌های داشبورد ——
         db.CustomerMessages.AddRange(

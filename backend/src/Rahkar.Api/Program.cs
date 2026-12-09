@@ -282,6 +282,61 @@ app.MapPut("/api/requests/{id:guid}/vehicle-goods", async (Guid id, VehicleGoods
     return Results.Ok(new { req.Id, item.Title, req.GoodsAmountRial });
 }).WithTags("Requests");
 
+
+// ذخیره مرحله ویزارد
+app.MapPut("/api/requests/{id:guid}/wizard-step", async (Guid id, WizardStepDto dto, ApplicationDbContext db) =>
+{
+    var req = await db.FacilityRequests.FirstOrDefaultAsync(r => r.Id == id);
+    if (req is null) return Results.NotFound();
+    req.WizardStep = string.IsNullOrWhiteSpace(dto.StepName) ? dto.Step.ToString() : dto.StepName;
+    req.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { req.Id, req.WizardStep });
+}).WithTags("Requests");
+
+// چاپ قرارداد: پر کردن قالب طرح با داده درخواست
+app.MapGet("/api/requests/{id:guid}/contract-print", async (Guid id, ApplicationDbContext db) =>
+{
+    var req = await db.FacilityRequests.AsNoTracking()
+        .Include(r => r.Customer)
+        .Include(r => r.SelectedPlan)
+        .FirstOrDefaultAsync(r => r.Id == id);
+    if (req is null) return Results.NotFound();
+
+    var tpl = await db.ContractTemplates.AsNoTracking()
+        .Where(t => t.IsActive && (t.PlanId == req.SelectedPlanId || t.PlanId == null))
+        .OrderByDescending(t => t.PlanId == req.SelectedPlanId)
+        .FirstOrDefaultAsync();
+
+    var body = tpl?.BodyTemplate ?? "<p>قالب قرارداد تعریف نشده است.</p>";
+    var customerName = $"{req.Customer?.FirstName} {req.Customer?.LastName}".Trim();
+    var sig = await db.ContractDocuments.AsNoTracking()
+        .Where(c => c.RequestId == id && c.IsElectronicallySigned)
+        .Select(c => c.SignatureTrackingCode)
+        .FirstOrDefaultAsync();
+
+    string Rep(string key, string? val) => body = body.Replace("{{" + key + "}}", val ?? "—", StringComparison.OrdinalIgnoreCase);
+    Rep("CustomerName", customerName);
+    Rep("NationalId", req.Customer?.NationalId);
+    Rep("Mobile", req.Customer?.MobileNumber);
+    Rep("RequestNumber", req.RequestNumber);
+    Rep("PlanTitle", req.SelectedPlan?.Title);
+    Rep("FacilityAmount", (req.FacilityAmountRial ?? (long?)(req.ApprovedAmount ?? req.RequestedAmount) ?? 0).ToString("N0"));
+    Rep("InstallmentCount", req.InstallmentCount?.ToString());
+    Rep("InterestRate", req.InterestRate?.ToString());
+    Rep("ContractDate", (req.ContractedAt ?? DateTime.UtcNow).ToLocalTime().ToString("yyyy/MM/dd"));
+    Rep("SignatureCode", sig ?? "—");
+
+    return Results.Ok(new
+    {
+        title = tpl?.Title ?? "قرارداد تسهیلات",
+        html = body,
+        requestNumber = req.RequestNumber,
+        signed = !string.IsNullOrEmpty(sig),
+        signatureCode = sig
+    });
+}).WithTags("Contracts");
+
 // ===== Catalog (flat DTOs — no navigation cycles) =====
 app.MapGet("/api/categories", async (IProductCategoryService svc) =>
 {
@@ -826,6 +881,7 @@ record VehicleGoodsDto(
     decimal OwnerPriceRial,
     string? City,
     string? Notes);
+record WizardStepDto(int Step, string? StepName = null);
 record OtpRequest(string Mobile);
 record OtpVerifyRequest(string Mobile, string Code, bool RememberMe = false);
 record CreateRequestDto(Guid CustomerId);

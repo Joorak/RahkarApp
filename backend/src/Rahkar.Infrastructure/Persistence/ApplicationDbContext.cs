@@ -39,6 +39,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<CustomerMessage> CustomerMessages => Set<CustomerMessage>();
     public DbSet<ContractDocument> ContractDocuments => Set<ContractDocument>();
+    public DbSet<ContractTemplate> ContractTemplates => Set<ContractTemplate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

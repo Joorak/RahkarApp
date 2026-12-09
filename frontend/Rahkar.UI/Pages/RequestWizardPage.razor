@@ -55,7 +55,12 @@ else if (_blocking)
 else
 {
     <div class="d-flex justify-content-between align-items-center mb-2">
-        <h5 class="mb-0 text-danger">درخواست تسهیلات</h5>
+        <div class="d-flex align-items-center gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="GoDash" title="بازگشت به داشبورد">
+                <i class="fa-solid fa-arrow-right"></i>
+            </button>
+            <h5 class="mb-0 text-danger">درخواست تسهیلات</h5>
+        </div>
         <button class="btn btn-sm btn-outline-secondary" @onclick="SaveDraft">ذخیره</button>
     </div>
     @if (!string.IsNullOrEmpty(RequestNumber))
@@ -174,17 +179,21 @@ else
     @* ===== مرحله ۲: اعتبارسنجی بسته طرح ===== *@
     else if (CurrentStep == 2)
     {
+        <div class="d-flex align-items-center gap-2 mb-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="BackToPlan" title="بازگشت">
+                <i class="fa-solid fa-arrow-right"></i> قبلی
+            </button>
+            <h6 class="mb-0">اعتبارسنجی مشتری</h6>
+        </div>
         <PersonCreditCheck NationalId="@CreditNationalId"
                            BirthDate="@CreditBirthDate"
                            Mobile="@(string.IsNullOrEmpty(Auth.Mobile) ? (CreditMobile ?? "") : Auth.Mobile)"
                            PaymentGatewayUrl="/gateway/pay"
                            Inquiries="@BuildInquiryParams()"
                            ReturnUrl="@CreditReturnUrl"
+                           CompleteButtonText="ادامه به تضامین"
                            OnCompleted="OnCreditCompleted" />
-        <div class="sticky-actions mt-3">
-            <button class="btn btn-outline-secondary" @onclick="BackToPlan">بازگشت به انتخاب طرح</button>
-            <span class="small text-muted">در صورت قرمز بودن هر استعلام باید طرح دیگری انتخاب شود.</span>
-        </div>
+        <p class="small text-muted mt-2 mb-0">در صورت قرمز بودن هر استعلام باید طرح دیگری انتخاب شود.</p>
     }
     @* ===== مرحله ۳: تضامین ===== *@
     else if (CurrentStep == 3)
@@ -215,12 +224,39 @@ else
                 <h6 class="mb-3">ثبت / ویرایش: @EditingCollateral.Type</h6>
                 @if (EditingCollateral.Type.Contains("ضامن"))
                 {
-                    <p class="small text-muted">اعتبارسنجی ضامن با همان کامپوننت اعتبارسنجی اشخاص</p>
-                    <PersonCreditCheck Mobile=""
-                                       PaymentGatewayUrl="/gateway/pay"
-                                       Inquiries="@BuildGuarantorInquiries()"
-                                       ReturnUrl="@CreditReturnUrl"
-                                       OnCompleted="OnGuarantorCreditDone" />
+                    @if (!_guarantorInquiryStarted)
+                    {
+                        <p class="small text-muted mb-2">ابتدا مشخصات هویتی ضامن را وارد کنید، سپس استعلامات آغاز می‌شود.</p>
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label">کد ملی ضامن</label>
+                                <input class="form-control" dir="ltr" maxlength="10" @bind="_guarantorNid" />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">تاریخ تولد</label>
+                                <input class="form-control" dir="ltr" placeholder="1370/01/01" @bind="_guarantorBirth" />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">شماره موبایل</label>
+                                <input class="form-control" dir="ltr" maxlength="11" @bind="_guarantorMobile" />
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-danger" @onclick="StartGuarantorInquiry">شروع استعلام ضامن</button>
+                        <button type="button" class="btn btn-link" @onclick="() => EditingCollateral = null">انصراف</button>
+                    }
+                    else
+                    {
+                        <PersonCreditCheck NationalId="@_guarantorNid"
+                                           BirthDate="@_guarantorBirth"
+                                           Mobile="@_guarantorMobile"
+                                           PaymentGatewayUrl="/gateway/pay"
+                                           Inquiries="@BuildGuarantorInquiries()"
+                                           ReturnUrl="@GuarantorReturnUrl"
+                                           CompleteButtonText="ثبت ضامن"
+                                           EmbedMode="true"
+                                           OnCompleted="OnGuarantorCreditDone" />
+                        <button type="button" class="btn btn-sm btn-link mt-2" @onclick="CancelGuarantorInquiry">انصراف</button>
+                    }
                 }
                 else if (EditingCollateral.Type.Contains("ملک"))
                 {
@@ -350,6 +386,10 @@ else
     /// <summary>شناسه گروه کالا (از carousel / لیست دسته — بدون الزام سبد)</summary>
     [SupplyParameterFromQuery(Name = "categoryId")] public Guid? CategoryId { get; set; }
     [SupplyParameterFromQuery(Name = "categoryCode")] public string? CategoryCode { get; set; }
+    /// <summary>مرحله ویزارد برای ادامه از داشبورد یا بازگشت از درگاه</summary>
+    [SupplyParameterFromQuery(Name = "step")] public int? StepQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "guarantor")] public int? GuarantorQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "payment")] public string? PaymentQuery { get; set; }
     private bool IsFromCart;
     private string? CategoryTitle;
     private string ApproxGoodsAmountText = "";
@@ -449,11 +489,39 @@ else
             }
         }
 
-        // شروع از انتخاب طرح (گام ۱)؛ اعتبارسنجی پس از انتخاب طرح
-        CurrentStep = 1;
-        CreditPhase = 3;
-        Message = null;
+        await LoadCustomerIdentityAsync();
         await LoadPlansForCategoryAsync();
+
+        // اولویت: query step (داشبورد / بازگشت درگاه) > پیشرفت ذخیره‌شده > گام ۱
+        if (StepQuery is int sq && sq is >= 1 and <= 4)
+            CurrentStep = sq;
+        else if (string.Equals(PaymentQuery, "ok", StringComparison.OrdinalIgnoreCase))
+            CurrentStep = 2;
+        // اگر RestoreProgressAsync قبلاً CurrentStep را گذاشته، آن را حفظ کن؛ در غیر این صورت ۱
+        else if (CurrentStep < 1)
+            CurrentStep = 1;
+
+        if (GuarantorQuery == 1 && CurrentStep == 3)
+            _guarantorInquiryStarted = true;
+
+        CreditPhase = CreditPhase <= 0 ? 3 : CreditPhase;
+        Message = null;
+    }
+
+    private async Task LoadCustomerIdentityAsync()
+    {
+        if (Auth.PersonId is not Guid pid) return;
+        try
+        {
+            var profile = await Api.GetProfileAsync(pid);
+            if (profile is null) return;
+            if (!string.IsNullOrWhiteSpace(profile.NationalId))
+                CreditNationalId = profile.NationalId;
+            if (profile.BirthDate is DateOnly bd)
+                CreditBirthDate = $"{bd.Year}/{bd.Month:D2}/{bd.Day:D2}";
+            // اگر پروفایل خالی بود کاربر در PersonCreditCheck وارد می‌کند
+        }
+        catch { /* آفلاین */ }
     }
 
     private async Task RestoreProgressAsync(Guid rid)
@@ -662,7 +730,14 @@ else
         CollateralRows = WizardDefaults.DefaultCollaterals();
     }
 
-    private void EditCollateral(CollateralRow g) => EditingCollateral = g;
+    private void EditCollateral(CollateralRow g)
+    {
+        EditingCollateral = g;
+        _guarantorInquiryStarted = false;
+        _guarantorNid = "";
+        _guarantorBirth = "";
+        _guarantorMobile = "";
+    }
     private void SaveCollateralEdit()
     {
         if (EditingCollateral is null) return;
@@ -728,9 +803,24 @@ else
             PlanId = SelectedPlanId,
             ProductId = InputCart.Items.FirstOrDefault()?.ProductId
         });
+        try
+        {
+            await Api.PutJsonAsync($"api/requests/{rid}/wizard-step",
+                new { step = CurrentStep, stepName = StepName(CurrentStep) });
+        }
+        catch { /* اختیاری */ }
         Message = $"مرحله {CurrentStep} ذخیره شد.";
         MsgOk = true;
     }
+
+    private static string StepName(int step) => step switch
+    {
+        1 => "Plan",
+        2 => "Inquiry",
+        3 => "Collateral",
+        4 => "Document",
+        _ => "Plan"
+    };
 
     private async Task Submit()
     {
@@ -790,17 +880,50 @@ else
 
     private string? CreditNationalId;
     private string? CreditBirthDate;
+    private string _guarantorNid = "", _guarantorBirth = "", _guarantorMobile = "";
+    private bool _guarantorInquiryStarted;
+
+    /// <summary>بازگشت از درگاه به همین درخواست در مرحله اعتبارسنجی (گام ۲)</summary>
     private string CreditReturnUrl
     {
         get
         {
-            var q = new List<string>();
+            var q = new List<string> { "step=2" };
             if (IsFromCart) q.Add("fromCart=1");
             if (!string.IsNullOrEmpty(CategoryCode)) q.Add("categoryCode=" + Uri.EscapeDataString(CategoryCode));
             if (CategoryId is Guid cid) q.Add("categoryId=" + cid);
-            var qs = q.Count > 0 ? "?" + string.Join("&", q) : "";
+            var qs = "?" + string.Join("&", q);
             return ActiveRequestId is Guid id ? $"request/{id}{qs}" : $"request/new{qs}";
         }
+    }
+
+    private string GuarantorReturnUrl
+    {
+        get
+        {
+            var q = new List<string> { "step=3", "guarantor=1" };
+            if (IsFromCart) q.Add("fromCart=1");
+            var qs = "?" + string.Join("&", q);
+            return ActiveRequestId is Guid id ? $"request/{id}{qs}" : $"request/new{qs}";
+        }
+    }
+
+    private void StartGuarantorInquiry()
+    {
+        if (string.IsNullOrWhiteSpace(_guarantorNid) || _guarantorNid.Length < 10)
+        { Message = "کد ملی ضامن را کامل وارد کنید."; MsgOk = false; return; }
+        if (string.IsNullOrWhiteSpace(_guarantorBirth))
+        { Message = "تاریخ تولد ضامن را وارد کنید."; MsgOk = false; return; }
+        if (string.IsNullOrWhiteSpace(_guarantorMobile) || _guarantorMobile.Length < 11)
+        { Message = "شماره موبایل ضامن را کامل وارد کنید."; MsgOk = false; return; }
+        Message = null;
+        _guarantorInquiryStarted = true;
+    }
+
+    private void CancelGuarantorInquiry()
+    {
+        _guarantorInquiryStarted = false;
+        EditingCollateral = null;
     }
 
     private List<InquiryDefinitionItem> BuildInquiryParams()
@@ -863,12 +986,14 @@ else
     {
         if (EditingCollateral is null) return Task.CompletedTask;
         if (!r.AllSucceeded) { Message = "اعتبارسنجی ضامن کامل نشد."; MsgOk = false; return Task.CompletedTask; }
-        EditingCollateral.Title = r.Mobile;
+        EditingCollateral.Title = string.IsNullOrWhiteSpace(r.Mobile) ? _guarantorMobile : r.Mobile;
         EditingCollateral.Status = "تأیید شده";
-        EditingCollateral.Result = "اعتبارسنجی موفق";
+        EditingCollateral.Result = $"کدملی {_guarantorNid} · موبایل {_guarantorMobile}";
         EditingCollateral.IsComplete = true;
         EditingCollateral = null;
-        Message = null;
+        _guarantorInquiryStarted = false;
+        Message = "ضامن با موفقیت ثبت شد.";
+        MsgOk = true;
         return Task.CompletedTask;
     }
 

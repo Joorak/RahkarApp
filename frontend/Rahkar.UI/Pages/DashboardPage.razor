@@ -82,26 +82,26 @@
                                     <td class="ops">
                                         @if (r.Status is "Draft" or "CreditChecking" or null)
                                         {
-                                            <a class="btn btn-sm btn-outline-primary" href="request/@r.Id">ادامه</a>
-                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده استعلام‌ها</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="@ContinueHref(r)">ادامه</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="@($"request/{r.Id}?step=2")">مشاهده استعلام‌ها</a>
                                             <a class="btn btn-sm btn-outline-secondary" href="@($"request/{r.Id}/vehicle-goods")">ثبت کالای خودرو</a>
                                         }
                                         else if (r.Status is "PendingDocuments" or "PendingGuarantor")
                                         {
-                                            <a class="btn btn-sm btn-outline-primary" href="request/@r.Id">ادامه</a>
-                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده مدارک</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="@ContinueHref(r)">ادامه</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="@($"request/{r.Id}?step=4")">مشاهده مدارک</a>
                                         }
                                         else if (r.Status == "Approved")
                                         {
                                             <a class="btn btn-sm btn-danger"
                                                href="@($"checkout/remaining?requestId={r.Id}&amount={r.RemainingPayableRial ?? 0}")">ادامه خرید</a>
-                                            <a class="btn btn-sm btn-outline-primary" href="installments">جدول اقساط</a>
-                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">چاپ قرارداد</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="@($"installments?requestId={r.Id}")">جدول اقساط</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="@($"contract/print/{r.Id}")">چاپ قرارداد</a>
                                         }
                                         else if (r.Status == "UnderReview")
                                         {
                                             <span class="small text-muted">در حال بررسی انسانی</span>
-                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده مدارک</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="@($"request/{r.Id}?step=4")">مشاهده مدارک</a>
                                         }
                                         else if (r.Status == "HumanReviewExpired")
                                         {
@@ -109,13 +109,13 @@
                                         }
                                         else if (r.Status is "Active" or "Contracted" or "Settled")
                                         {
-                                            <a class="btn btn-sm btn-outline-primary" href="installments">جدول اقساط</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="@($"installments?requestId={r.Id}")">جدول اقساط</a>
                                             <a class="btn btn-sm btn-outline-secondary" href="payments">پرداخت‌های قرارداد</a>
-                                            <a class="btn btn-sm btn-outline-danger" href="@($"api/requests/{r.Id}/contracts")" target="_blank">قرارداد PDF / امضا</a>
+                                            <a class="btn btn-sm btn-outline-danger" href="@($"contract/print/{r.Id}")">چاپ قرارداد</a>
                                         }
                                         else
                                         {
-                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="@ContinueHref(r)">مشاهده</a>
                                         }
                                     </td>
                                 </tr>
@@ -547,6 +547,19 @@
         if (i.DueDate < today) return "معوق";
         if (i.DueDate == today) return "سررسید امروز";
         return "آتی";
+    }
+
+    private static string ContinueHref(RequestDto r)
+    {
+        var step = r.Status switch
+        {
+            "CreditChecking" => 2,
+            "PendingGuarantor" => 3,
+            "PendingDocuments" => 4,
+            "Draft" => 1,
+            _ => 1
+        };
+        return $"request/{r.Id}?step={step}";
     }
 
     private static string StatusFa(string? s) => s switch
