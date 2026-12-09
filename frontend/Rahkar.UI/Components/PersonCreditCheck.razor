@@ -464,18 +464,19 @@
         return v.Length > max ? v[..max] : v;
     }
 
+    /// <summary>سبز=معتبر/در محدوده · زرد=منقضی/بدون نتیجه · قرمز=خارج محدوده/خطا · سفید=انجام‌نشده</summary>
     private static string RowClass(InquiryValidity v) => v switch
     {
-        InquiryValidity.Valid => "table-success",
-        InquiryValidity.Expired => "table-warning",
-        InquiryValidity.Failed => "table-danger",
-        _ => ""
+        InquiryValidity.Valid => "table-success",      // سبز
+        InquiryValidity.Expired => "table-warning",    // زرد
+        InquiryValidity.Failed => "table-danger",      // قرمز
+        _ => "table-light"                             // سفید
     };
     private static string BadgeClass(InquiryValidity v) => v switch
     {
         InquiryValidity.Valid => "bg-success",
         InquiryValidity.Expired => "bg-warning text-dark",
         InquiryValidity.Failed => "bg-danger",
-        _ => "bg-secondary"
+        _ => "bg-light text-dark border"
     };
 }

@@ -1,0 +1,105 @@
+@page "/request/{RequestId:guid}/vehicle-goods"
+@layout SharedLayout
+@inject RahkarApiClient Api
+@inject AuthState Auth
+@inject NavigationManager Nav
+
+<div class="container py-3" style="max-width:640px">
+    <h5 class="text-danger mb-3">ثبت مشخصات خودرو سواری</h5>
+    <p class="small text-muted">
+        مشخصات خودرو و تماس مالک را وارد کنید. قیمت اعلامی مالک تا تأیید کارشناس به‌صورت حدودی در محاسبه اقساط استفاده می‌شود.
+    </p>
+
+    @if (!string.IsNullOrEmpty(Msg))
+    {
+        <div class="alert @(Ok ? "alert-success" : "alert-warning") py-2">@Msg</div>
+    }
+
+    <div class="card p-3 mb-3">
+        <div class="row g-2">
+            <div class="col-md-6">
+                <label class="form-label small">برند</label>
+                <input class="form-control" @bind="Brand" placeholder="ایران‌خودرو" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small">مدل</label>
+                <input class="form-control" @bind="Model" placeholder="دنا پلاس توربو" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small">سال ساخت</label>
+                <input type="number" class="form-control" @bind="Year" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small">رنگ</label>
+                <input class="form-control" @bind="Color" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label small">شماره شاسی</label>
+                <input class="form-control" dir="ltr" @bind="Chassis" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small">نام مالک</label>
+                <input class="form-control" @bind="OwnerName" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small">موبایل مالک</label>
+                <input class="form-control" dir="ltr" @bind="OwnerMobile" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small">قیمت اعلامی مالک (ریال)</label>
+                <input class="form-control" dir="ltr" @bind="OwnerPriceText" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small">شهر</label>
+                <input class="form-control" @bind="City" />
+            </div>
+            <div class="col-12">
+                <label class="form-label small">توضیحات</label>
+                <textarea class="form-control" rows="2" @bind="Notes"></textarea>
+            </div>
+        </div>
+        <div class="d-flex justify-content-between mt-3">
+            <a class="btn btn-outline-secondary" href="@($"request/{RequestId}")">بازگشت به درخواست</a>
+            <button class="btn btn-danger" disabled="@Busy" @onclick="Save">ذخیره مشخصات خودرو</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public Guid RequestId { get; set; }
+    string Brand = "ایران‌خودرو", Model = "دنا پلاس توربو", Color = "سفید", Chassis = "", OwnerName = "", OwnerMobile = "", OwnerPriceText = "", City = "تهران", Notes = "";
+    int Year = 1402;
+    bool Busy, Ok;
+    string? Msg;
+
+    protected override void OnInitialized()
+    {
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+        OwnerName = Auth.DisplayName ?? "";
+        OwnerMobile = Auth.Mobile ?? "";
+    }
+
+    async Task Save()
+    {
+        var digits = new string((OwnerPriceText ?? "").Where(char.IsDigit).ToArray());
+        if (!decimal.TryParse(digits, out var price) || price <= 0)
+        {
+            Msg = "قیمت اعلامی معتبر نیست"; Ok = false; return;
+        }
+        Busy = true;
+        try
+        {
+            var body = new
+            {
+                brand = Brand, model = Model, year = Year, color = Color, chassis = Chassis,
+                ownerName = OwnerName, ownerMobile = OwnerMobile, ownerPriceRial = price,
+                city = City, notes = Notes
+            };
+            var res = await Api.PutJsonAsync($"api/requests/{RequestId}/vehicle-goods", body);
+            Msg = res ? "مشخصات ذخیره شد" : "خطا در ذخیره";
+            Ok = res;
+        }
+        catch (Exception ex) { Msg = ex.Message; Ok = false; }
+        finally { Busy = false; }
+    }
+}

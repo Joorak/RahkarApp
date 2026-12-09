@@ -192,6 +192,95 @@ app.MapGet("/api/requests/{id:guid}/payments", async (Guid id, ApplicationDbCont
     return Results.Ok(rows);
 }).WithTags("Contracts");
 
+// پیام‌های داشبورد مشتری
+app.MapGet("/api/persons/{personId:guid}/messages", async (Guid personId, ApplicationDbContext db) =>
+{
+    var rows = await db.CustomerMessages.AsNoTracking()
+        .Where(m => m.PersonId == personId)
+        .OrderByDescending(m => m.CreatedAt)
+        .Select(m => new
+        {
+            m.Id, m.RequestId, m.MessageType, m.Title, m.Body,
+            m.IsRead, m.ReadAt, m.ActionUrl, m.CreatedAt
+        })
+        .ToListAsync();
+    return Results.Ok(rows);
+}).WithTags("Messages");
+
+app.MapPost("/api/messages/{id:guid}/read", async (Guid id, ApplicationDbContext db) =>
+{
+    var m = await db.CustomerMessages.FirstOrDefaultAsync(x => x.Id == id);
+    if (m is null) return Results.NotFound();
+    m.IsRead = true;
+    m.ReadAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).WithTags("Messages");
+
+// قراردادهای PDF با امضای الکترونیک
+app.MapGet("/api/requests/{id:guid}/contracts", async (Guid id, ApplicationDbContext db) =>
+{
+    var rows = await db.ContractDocuments.AsNoTracking()
+        .Where(c => c.RequestId == id)
+        .Select(c => new
+        {
+            c.Id, c.Title, c.FileUrl, c.ContentType, c.FileSizeBytes,
+            c.IsElectronicallySigned, c.SignatureProvider, c.SignatureTrackingCode,
+            c.SignedAtUtc, c.SignerFullName, c.SignerNationalId
+        })
+        .ToListAsync();
+    return Results.Ok(rows);
+}).WithTags("Contracts");
+
+// بسته‌های اعتبارسنجی برای ادمین
+app.MapGet("/api/admin/packages", async (ApplicationDbContext db) =>
+{
+    var list = await db.InquiryPackages.AsNoTracking()
+        .Where(p => p.IsActive)
+        .OrderBy(p => p.DisplayOrder)
+        .Select(p => new
+        {
+            p.Id, p.Code, p.Title, p.Description, p.IsActive, p.DisplayOrder,
+            itemCount = p.Items.Count,
+            ruleCount = p.Rules.Count,
+            items = p.Items.OrderBy(i => i.DisplayOrder).Select(i => new
+            {
+                i.InquiryDefinitionId,
+                code = i.InquiryDefinition != null ? i.InquiryDefinition.Code : null,
+                title = i.InquiryDefinition != null ? i.InquiryDefinition.Title : null
+            })
+        })
+        .ToListAsync();
+    return Results.Ok(list);
+}).WithTags("Admin");
+
+// ثبت / ویرایش کالای خودرو برای درخواست (فرم مالک)
+app.MapPut("/api/requests/{id:guid}/vehicle-goods", async (Guid id, VehicleGoodsDto dto, ApplicationDbContext db) =>
+{
+    var req = await db.FacilityRequests.Include(r => r.Items).FirstOrDefaultAsync(r => r.Id == id);
+    if (req is null) return Results.NotFound();
+    var details = System.Text.Json.JsonSerializer.Serialize(new
+    {
+        dto.Brand, dto.Model, dto.Year, dto.Color, dto.Chassis,
+        dto.OwnerName, dto.OwnerMobile, dto.OwnerPriceRial, dto.City, dto.Notes
+    });
+    var item = req.Items.FirstOrDefault();
+    if (item is null)
+    {
+        item = new RequestItem { RequestId = id, Quantity = 1, IsApproximate = true };
+        db.RequestItems.Add(item);
+    }
+    item.Title = $"{dto.Brand} {dto.Model} — مدل {dto.Year}";
+    item.Description = details;
+    item.UnitPrice = dto.OwnerPriceRial;
+    item.IsApproximate = true;
+    req.GoodsAmountRial = (long)dto.OwnerPriceRial;
+    req.GoodsAmountIsApproximate = true;
+    req.WizardStep = "GoodsRegistration";
+    req.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { req.Id, item.Title, req.GoodsAmountRial });
+}).WithTags("Requests");
 
 // ===== Catalog (flat DTOs — no navigation cycles) =====
 app.MapGet("/api/categories", async (IProductCategoryService svc) =>
@@ -375,7 +464,7 @@ app.MapPost("/api/admin/plans", async (PlanWriteDto dto, IAdminPlanService svc) 
         MaxInstallments = dto.MaxInstallments,
         InstallmentIntervalMonths = dto.InstallmentIntervalMonths <= 0 ? 1 : dto.InstallmentIntervalMonths,
         PaymentMethod = dto.PaymentMethod,
-        MinCreditScore = dto.MinCreditScore,
+        InquiryPackageId = dto.InquiryPackageId,
         ProductCategoryId = dto.ProductCategoryId
     };
     var created = await svc.CreateAsync(plan);
@@ -400,7 +489,7 @@ app.MapPut("/api/admin/plans/{id:guid}", async (Guid id, PlanWriteDto dto, IAdmi
         MaxInstallments = dto.MaxInstallments,
         InstallmentIntervalMonths = dto.InstallmentIntervalMonths <= 0 ? 1 : dto.InstallmentIntervalMonths,
         PaymentMethod = dto.PaymentMethod,
-        MinCreditScore = dto.MinCreditScore,
+        InquiryPackageId = dto.InquiryPackageId,
         ProductCategoryId = dto.ProductCategoryId
     };
     var updated = await svc.UpdateAsync(plan);
@@ -699,7 +788,8 @@ static object MapPlan(FacilityPlan p) => new
     p.InstallmentIntervalMonths,
     p.ProductCategoryId,
     p.SupplierId,
-    p.MinCreditScore,
+    p.InquiryPackageId,
+    p.AmountBasis,
     p.PaymentMethod,
     p.LatePaymentPenaltyFormula
 };
@@ -725,6 +815,17 @@ static object MapRequest(FacilityRequest r) => new
 };
 
 // ----- Request DTOs -----
+record VehicleGoodsDto(
+    string Brand,
+    string Model,
+    int Year,
+    string? Color,
+    string? Chassis,
+    string OwnerName,
+    string OwnerMobile,
+    decimal OwnerPriceRial,
+    string? City,
+    string? Notes);
 record OtpRequest(string Mobile);
 record OtpVerifyRequest(string Mobile, string Code, bool RememberMe = false);
 record CreateRequestDto(Guid CustomerId);
@@ -744,7 +845,7 @@ record PlanWriteDto(
     int MaxInstallments = 36,
     int InstallmentIntervalMonths = 1,
     string? PaymentMethod = null,
-    string? MinCreditScore = null,
+    Guid? InquiryPackageId = null,
     Guid? ProductCategoryId = null);
 record CategoryWriteDto(
     string Title,

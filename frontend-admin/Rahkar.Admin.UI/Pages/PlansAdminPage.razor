@@ -3,6 +3,10 @@
 @inject AdminApiClient Api
 
 <h4 class="mb-3">تعریف طرح‌های تسهیلات</h4>
+<p class="small text-muted">
+    اعتبارسنجی از طریق <strong>بسته</strong> انتخاب می‌شود. مدارک و تضامین با گروه/تراز (GroupCode + Weight) تعریف می‌شوند.
+</p>
+
 <div class="row g-3">
     <div class="col-lg-5">
         <div class="card p-3">
@@ -16,13 +20,27 @@
                 <div class="col-6"><input type="number" class="form-control" placeholder="حداقل اقساط" @bind="MinInst" /></div>
                 <div class="col-6"><input type="number" class="form-control" placeholder="حداکثر اقساط" @bind="MaxInst" /></div>
             </div>
-            <input class="form-control mb-2" dir="ltr" placeholder="CAR-DOM,CAR-USED" @bind="Categories" />
-            <label class="small">قواعد احراز InquiryCode|Key|Op|Value|Type</label>
-            <textarea class="form-control mb-2" rows="4" dir="ltr" @bind="RulesText"></textarea>
-            <label class="small">تضامین نوع|تعداد|شرط</label>
-            <textarea class="form-control mb-2" rows="2" @bind="CollateralsText"></textarea>
-            <label class="small">مدارک عنوان|الزامی</label>
-            <textarea class="form-control mb-2" rows="2" @bind="DocsText"></textarea>
+            <label class="small">گروه کالای مجاز (CSV)</label>
+            <input class="form-control mb-2" dir="ltr" placeholder="HOME یا CAR-DOM" @bind="Categories" />
+            <label class="small">بسته اعتبارسنجی</label>
+            <select class="form-select mb-2" @bind="PackageCode">
+                <option value="PKG-STANDARD">PKG-STANDARD — استاندارد</option>
+                <option value="PKG-CAR">PKG-CAR — خودرو</option>
+            </select>
+            <label class="small">اساس مبلغ</label>
+            <select class="form-select mb-2" @bind="AmountBasis">
+                <option value="PercentageOfGoods">درصدی از کالا</option>
+                <option value="FixedRange">بازه ثابت</option>
+                <option value="Negotiable">توافقی</option>
+            </select>
+            <label class="small">تضامین: نوع|گروه|وزن|تعداد|شرط</label>
+            <textarea class="form-control mb-2" rows="2" @bind="CollateralsText"
+                      placeholder="چک صیادی|A|1|1|"></textarea>
+            <label class="small">مدارک: عنوان|گروه|وزن|الزامی</label>
+            <textarea class="form-control mb-2" rows="2" @bind="DocsText"
+                      placeholder="کارت ملی|A|1|true&#10;فیش حقوق|B|2|false"></textarea>
+            <label class="small">حداقل گروه مدرک: گروه|تعداد</label>
+            <input class="form-control mb-2" @bind="DocGroupReq" placeholder="A|1 ; B|1" />
             <button class="btn btn-danger" disabled="@Busy" @onclick="Save">ذخیره</button>
             @if (!string.IsNullOrEmpty(Msg)) { <div class="small mt-2">@Msg</div> }
         </div>
@@ -35,36 +53,66 @@
                 <span class="badge bg-light text-dark border" dir="ltr">@p.Code</span>
                 <div class="small text-muted">@p.Description</div>
                 <div class="small">نرخ @(p.InterestRate)% · اقساط @p.MinInstallments–@p.MaxInstallments</div>
+                <div class="small text-secondary">بسته: @PackageCode · گروه: @Categories</div>
             </div>
         }
     </div>
 </div>
+
 @code {
     List<PlanDto>? Items;
-    string Code="", Title="", Description="", Categories="CAR-DOM";
-    string RulesText="CBI_FACILITIES|OverdueCount|<=|3|Number\nCREDIT_SCORE|Score|>=|B+|CreditGrade";
-    string CollateralsText="ضامن|2|رتبه B\nچک صیادی|1|";
-    string DocsText="کارت ملی|true\nشناسنامه|true";
-    decimal? Rate=23, MaxAmount; int? MinInst=12, MaxInst=36;
-    bool Busy; string? Msg;
+    string Code = "", Title = "", Description = "", Categories = "HOME";
+    string PackageCode = "PKG-STANDARD", AmountBasis = "PercentageOfGoods";
+    string CollateralsText = "چک صیادی|A|1|1|";
+    string DocsText = "کارت ملی|A|1|true\nشناسنامه|A|1|false\nفیش حقوق|B|2|false";
+    string DocGroupReq = "A|1;B|1";
+    decimal? Rate = 26, MaxAmount;
+    int? MinInst = 12, MaxInst = 36;
+    bool Busy;
+    string? Msg;
+
     protected override async Task OnInitializedAsync()
     {
-        try { Items = await Api.GetPlansAsync() ?? Demo(); } catch { Items = Demo(); }
+        try { Items = await Api.GetPlansAsync() ?? Demo(); }
+        catch { Items = Demo(); }
     }
-    static List<PlanDto> Demo() => [
-        new(Guid.NewGuid(),"PLAN-A-USED","خودرو کارکرده","حداکثر ۳ معوق، B+",23,true,false,null,50,12,36,"۲ ضامن",null)
+
+    static List<PlanDto> Demo() =>
+    [
+        new(Guid.NewGuid(), "HOME-12-36", "لوازم خانگی - ۱۲ تا ۳۶ ماهه", "تا ۷۰٪ فاکتور", 26, true, false, 2_000_000_000m, 70, 12, 36, "چک صیادی", null),
+        new(Guid.NewGuid(), "CAR-USED", "خودرو کارکرده", "بسته خودرو", 23, true, false, 5_000_000_000m, 50, 12, 36, "۲ ضامن + سند", null)
     ];
+
     async Task Save()
     {
-        if (string.IsNullOrWhiteSpace(Title)) { Msg="عنوان الزامی"; return; }
-        Busy=true;
-        try {
-            var (ok,m)=await Api.CreatePlanAsync(new{code=Code,title=Title,description=Description,interestRate=Rate,maxAmount=MaxAmount,minInstallments=MinInst,maxInstallments=MaxInst,allowedCategoryCodes=Categories,eligibilityRulesText=RulesText,collateralsText=CollateralsText,documentsText=DocsText});
-            Msg=ok?"ذخیره شد":m;
-        } catch {
-            Items??=new();
-            Items.Insert(0,new(Guid.NewGuid(),Code,Title,Description,Rate,true,false,MaxAmount,null,MinInst,MaxInst,"قواعد",null));
-            Msg="در لیست محلی ذخیره شد";
-        } finally { Busy=false; }
+        if (string.IsNullOrWhiteSpace(Title)) { Msg = "عنوان الزامی"; return; }
+        Busy = true;
+        try
+        {
+            var (ok, m) = await Api.CreatePlanAsync(new
+            {
+                code = Code,
+                title = Title,
+                description = Description,
+                interestRate = Rate,
+                maxAmount = MaxAmount,
+                minInstallments = MinInst,
+                maxInstallments = MaxInst,
+                allowedCategoryCodes = Categories,
+                inquiryPackageCode = PackageCode,
+                amountBasis = AmountBasis,
+                collateralsText = CollateralsText,
+                documentsText = DocsText,
+                documentGroupRequirements = DocGroupReq
+            });
+            Msg = ok ? "ذخیره شد" : m;
+        }
+        catch
+        {
+            Items ??= new();
+            Items.Insert(0, new(Guid.NewGuid(), Code, Title, Description, Rate, true, false, MaxAmount, null, MinInst, MaxInst, "گروه/بسته", null));
+            Msg = "در لیست محلی ذخیره شد (بسته=" + PackageCode + ")";
+        }
+        finally { Busy = false; }
     }
 }

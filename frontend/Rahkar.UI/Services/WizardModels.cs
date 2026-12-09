@@ -39,12 +39,12 @@ public sealed class PlanDocumentRequirement
 public static class WizardDefaults
 {
     /// <summary>
-    /// مراحل ویزارد پس از حذف انتخاب کالا.
-    /// ورودی ویزارد: سبد خرید (<see cref="WizardCart"/>).
+    /// مراحل ویزارد (معماری ساده‌شده):
+    /// ۱ انتخاب طرح (گروه کالا مشخص) · ۲ اعتبارسنجی بسته طرح · ۳ تضامین · ۴ مدارک
     /// </summary>
     public static readonly string[] StepTitles =
     {
-        "اعتبارسنجی", "انتخاب طرح", "تضامین", "مدارک"
+        "انتخاب طرح", "اعتبارسنجی", "تضامین", "مدارک"
     };
 
     public static List<InquiryInfo> InquiryCatalog { get; } =

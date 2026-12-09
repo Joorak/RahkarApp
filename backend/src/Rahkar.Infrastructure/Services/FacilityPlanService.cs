@@ -14,7 +14,12 @@ public class FacilityPlanService : IFacilityPlanService
     public async Task<FacilityPlan?> GetByIdAsync(Guid id, CancellationToken ct = default)
         => await _db.FacilityPlans
             .Include(p => p.RequiredCollaterals)
-            .Include(p => p.InquiryRequirements)
+            .Include(p => p.RequiredDocuments)
+            .Include(p => p.GroupRequirements)
+            .Include(p => p.InquiryPackage!)
+                .ThenInclude(pkg => pkg!.Items)
+            .Include(p => p.InquiryPackage!)
+                .ThenInclude(pkg => pkg!.Rules)
             .FirstOrDefaultAsync(p => p.Id == id, ct);
 
     public async Task<IReadOnlyList<FacilityPlan>> GetActivePlansAsync(Guid? categoryId = null, Guid? supplierId = null, CancellationToken ct = default)

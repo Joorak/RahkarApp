@@ -11,6 +11,78 @@ public static class DbSeeder
     /// <summary>
     /// افزودن ستون‌های Image1/2 و PromoText فقط در صورت نبودن (بدون log خطای EF).
     /// </summary>
+    /// <summary>
+    /// پس از EnsureCreated، شناسه migrationها را در history ثبت می‌کند تا MigrateAsync دوباره اسکیمای قدیمی نسازد.
+    /// </summary>
+    private static async Task StampAllMigrationsAsync(ApplicationDbContext db, ILogger logger)
+    {
+        try
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TABLE IF NOT EXISTS "__EFMigrationsHistory" (
+                    "MigrationId" TEXT NOT NULL CONSTRAINT "PK___EFMigrationsHistory" PRIMARY KEY,
+                    "ProductVersion" TEXT NOT NULL
+                );
+                """);
+            foreach (var id in db.Database.GetMigrations())
+            {
+                await db.Database.ExecuteSqlRawAsync(
+                    """INSERT OR IGNORE INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion") VALUES ({0}, {1});""",
+                    id, "9.0.0");
+            }
+            logger.LogInformation("Stamped {Count} migrations after EnsureCreated.", db.Database.GetMigrations().Count());
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not stamp migration history");
+        }
+    }
+
+    private static async Task<bool> TableExistsAsync(ApplicationDbContext db, string tableName)
+    {
+        try
+        {
+            await using var conn = db.Database.GetDbConnection();
+            if (conn.State != System.Data.ConnectionState.Open)
+                await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$n;""";
+            var p = cmd.CreateParameter();
+            p.ParameterName = "$n";
+            p.Value = tableName;
+            cmd.Parameters.Add(p);
+            var result = await cmd.ExecuteScalarAsync();
+            return Convert.ToInt32(result) > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> ColumnExistsAsync(ApplicationDbContext db, string tableName, string columnName)
+    {
+        try
+        {
+            await using var conn = db.Database.GetDbConnection();
+            if (conn.State != System.Data.ConnectionState.Open)
+                await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""SELECT COUNT(*) FROM pragma_table_info('{tableName}') WHERE name=$c;""";
+            var p = cmd.CreateParameter();
+            p.ParameterName = "$c";
+            p.Value = columnName;
+            cmd.Parameters.Add(p);
+            var result = await cmd.ExecuteScalarAsync();
+            return Convert.ToInt32(result) > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static async Task EnsureCategoryImageColumnsAsync(ApplicationDbContext db, ILogger logger)
     {
         // بررسی ستون‌های موجود با pragma — تا ALTER تکراری و log قرمز ندهد
@@ -160,8 +232,7 @@ public static class DbSeeder
         var logger = scope.ServiceProvider.GetRequiredService<ILogger<ApplicationDbContext>>();
 
         // Create schema: use Migrations if present; otherwise EnsureCreated.
-        // Note: MigrateAsync with zero migrations only creates history tables and leaves entity tables missing.
-        // توسعه: در صورت PendingModelChanges یا ناسازگاری، DB پاک و با EnsureCreated ساخته می‌شود.
+        // اگر migration قدیمی باشد ولی مدل جلوتر رفته (مثلاً InquiryPackages)، DB از روی مدل فعلی بازسازی می‌شود.
         try
         {
             var hasMigrations = db.Database.GetMigrations().Any();
@@ -174,11 +245,26 @@ public static class DbSeeder
         {
             logger.LogWarning(ex, "Migrate/EnsureCreated failed; recreating schema for development...");
             try { await db.Database.EnsureDeletedAsync(); } catch { /* ignore */ }
-            // EnsureCreated مدل فعلی را بدون نیاز به migration هم‌تراز اعمال می‌کند
             await db.Database.EnsureCreatedAsync();
         }
 
-        // ستون‌های جدید گروه کالا (حتی اگر migration قدیمی اعمال شده باشد)
+        // تشخیص اسکیمای ناقص نسبت به مدل فعلی (جداول معماری جدید)
+        var schemaOk = await TableExistsAsync(db, "InquiryPackages")
+                       && await TableExistsAsync(db, "CustomerMessages")
+                       && await TableExistsAsync(db, "ContractDocuments")
+                       && await ColumnExistsAsync(db, "FacilityPlans", "InquiryPackageId");
+        if (!schemaOk)
+        {
+            logger.LogWarning(
+                "Schema is behind current domain model (missing InquiryPackages / messages / contracts). " +
+                "Recreating SQLite database with EnsureCreated for development...");
+            try { await db.Database.EnsureDeletedAsync(); } catch { /* ignore */ }
+            await db.Database.EnsureCreatedAsync();
+            // جلوگیری از اعمال مجدد migrationهای قدیمی در اجرای بعدی
+            await StampAllMigrationsAsync(db, logger);
+        }
+
+        // ستون‌های افزایشی قدیمی (اگر هنوز EnsureCreated کامل نبود)
         await EnsureCategoryImageColumnsAsync(db, logger);
         await EnsureHumanReviewColumnsAsync(db, logger);
         await EnsurePersonProfileColumnsAsync(db, logger);
@@ -454,13 +540,76 @@ public static class DbSeeder
         db.InquiryDefinitions.AddRange(inqIdentity, inqShahkar, inqFacilities, inqCredit, inqBounced, inqInternal, inqProperty);
         await db.SaveChangesAsync();
 
-        // --- Facility Plans ---
+        // --- بسته‌های اعتبارسنجی (مستقل از طرح) ---
+        var pkgStandard = new InquiryPackage
+        {
+            Code = "PKG-STANDARD",
+            Title = "بسته استاندارد خانگی/دیجیتال",
+            Description = "هویت + شاهکار + خلاصه تسهیلات + درجه اعتباری",
+            IsActive = true,
+            DisplayOrder = 1
+        };
+        var pkgCar = new InquiryPackage
+        {
+            Code = "PKG-CAR",
+            Title = "بسته خودرو",
+            Description = "هویت + درجه اعتباری + چک برگشتی + پرونده لیزینگ",
+            IsActive = true,
+            DisplayOrder = 2
+        };
+        db.InquiryPackages.AddRange(pkgStandard, pkgCar);
+        await db.SaveChangesAsync();
+
+        db.InquiryPackageItems.AddRange(
+            new InquiryPackageItem { PackageId = pkgStandard.Id, InquiryDefinitionId = inqIdentity.Id, DisplayOrder = 1 },
+            new InquiryPackageItem { PackageId = pkgStandard.Id, InquiryDefinitionId = inqShahkar.Id, DisplayOrder = 2 },
+            new InquiryPackageItem { PackageId = pkgStandard.Id, InquiryDefinitionId = inqFacilities.Id, DisplayOrder = 3 },
+            new InquiryPackageItem { PackageId = pkgStandard.Id, InquiryDefinitionId = inqCredit.Id, DisplayOrder = 4 },
+            new InquiryPackageItem { PackageId = pkgCar.Id, InquiryDefinitionId = inqIdentity.Id, DisplayOrder = 1 },
+            new InquiryPackageItem { PackageId = pkgCar.Id, InquiryDefinitionId = inqCredit.Id, DisplayOrder = 2 },
+            new InquiryPackageItem { PackageId = pkgCar.Id, InquiryDefinitionId = inqBounced.Id, DisplayOrder = 3 },
+            new InquiryPackageItem { PackageId = pkgCar.Id, InquiryDefinitionId = inqInternal.Id, DisplayOrder = 4 }
+        );
+        db.InquiryPackageRules.AddRange(
+            new InquiryPackageRule
+            {
+                PackageId = pkgStandard.Id, InquiryCode = "CREDIT_GRADE", OutputKey = "grade",
+                ValueType = Domain.Enums.EligibilityValueType.CreditGrade,
+                Operator = Domain.Enums.EligibilityOperator.GreaterOrEqual,
+                ExpectedValue = "B", Description = "حداقل رتبه B", DisplayOrder = 1
+            },
+            new InquiryPackageRule
+            {
+                PackageId = pkgStandard.Id, InquiryCode = "FACILITY_SUMMARY", OutputKey = "OverdueCount",
+                ValueType = Domain.Enums.EligibilityValueType.Number,
+                Operator = Domain.Enums.EligibilityOperator.LessOrEqual,
+                ExpectedValue = "3", Description = "حداکثر ۳ معوق", DisplayOrder = 2
+            },
+            new InquiryPackageRule
+            {
+                PackageId = pkgCar.Id, InquiryCode = "CREDIT_GRADE", OutputKey = "grade",
+                ValueType = Domain.Enums.EligibilityValueType.CreditGrade,
+                Operator = Domain.Enums.EligibilityOperator.GreaterOrEqual,
+                ExpectedValue = "B+", Description = "حداقل رتبه B+", DisplayOrder = 1
+            },
+            new InquiryPackageRule
+            {
+                PackageId = pkgCar.Id, InquiryCode = "BOUNCED_CHEQUE", OutputKey = "hasBounced",
+                ValueType = Domain.Enums.EligibilityValueType.Boolean,
+                Operator = Domain.Enums.EligibilityOperator.IsFalse,
+                ExpectedValue = "false", Description = "بدون چک برگشتی", DisplayOrder = 2
+            }
+        );
+        await db.SaveChangesAsync();
+
+        // --- Facility Plans (مرتبط با یک بسته + گروه کالا) ---
         var planHome = new FacilityPlan
         {
             Code = "HOME-12-36",
             Title = "لوازم خانگی - ۱۲ تا ۳۶ ماهه",
             Description = "تسهیلات لوازم خانگی تا ۷۰٪ فاکتور",
             IsActive = true,
+            AmountBasis = Domain.Enums.AmountBasis.PercentageOfGoods,
             InterestRate = 26,
             MaxPercentageOfInvoice = 70,
             MaxAmount = 2_000_000_000,
@@ -468,7 +617,12 @@ public static class DbSeeder
             MaxInstallments = 36,
             InstallmentIntervalMonths = 1,
             ProductCategoryId = homeAppliances.Id,
-            PaymentMethod = "بدون ضامن با چک صیادی"
+            AllowedCategoryCodes = "HOME",
+            InquiryPackageId = pkgStandard.Id,
+            PaymentMethod = "بدون ضامن با چک صیادی",
+            HumanReviewDays = 0,
+            DocumentGroupMode = Domain.Enums.RequirementGroupMode.PerGroupMinCount,
+            CollateralGroupMode = Domain.Enums.RequirementGroupMode.PerGroupMinCount
         };
         var planCarUsed = new FacilityPlan
         {
@@ -476,13 +630,17 @@ public static class DbSeeder
             Title = "خودرو کارکرده - ایران‌خودرو",
             Description = "تسهیلات خودرو کارکرده",
             IsActive = true,
+            AmountBasis = Domain.Enums.AmountBasis.PercentageOfGoods,
             InterestRate = 23,
             MaxPercentageOfInvoice = 50,
             MaxAmount = 5_000_000_000,
             MinInstallments = 12,
             MaxInstallments = 36,
             ProductCategoryId = carDomestic.Id,
-            PaymentMethod = "۲ ضامن معتبر + سند رهنی"
+            AllowedCategoryCodes = "CAR-DOM",
+            InquiryPackageId = pkgCar.Id,
+            PaymentMethod = "۲ ضامن معتبر + سند رهنی",
+            HumanReviewDays = 5
         };
         var planCarZero = new FacilityPlan
         {
@@ -490,10 +648,14 @@ public static class DbSeeder
             Title = "خودرو صفر - تا ۷ میلیارد ریال",
             Description = "نرخ و بازپرداخت توافقی",
             IsActive = true,
+            AmountBasis = Domain.Enums.AmountBasis.Negotiable,
             IsNegotiableRate = true,
             MaxAmount = 7_000_000_000,
             ProductCategoryId = carDomestic.Id,
-            PaymentMethod = "وثیقه ملکی معادل ۲ برابر + بدون ضامن با چک صیادی"
+            AllowedCategoryCodes = "CAR-DOM",
+            InquiryPackageId = pkgCar.Id,
+            PaymentMethod = "وثیقه ملکی معادل ۲ برابر + چک صیادی",
+            HumanReviewDays = 7
         };
         var planMedical = new FacilityPlan
         {
@@ -501,10 +663,14 @@ public static class DbSeeder
             Title = "تجهیزات پزشکی - ۷۰ درصد",
             Description = "تسهیلات تجهیزات پزشکی",
             IsActive = true,
+            AmountBasis = Domain.Enums.AmountBasis.PercentageOfGoods,
             InterestRate = 27,
             MaxPercentageOfInvoice = 70,
             ProductCategoryId = medical.Id,
-            PaymentMethod = "۱ ضامن بازاری یا کارمند رسمی"
+            AllowedCategoryCodes = "MEDICAL",
+            InquiryPackageId = pkgStandard.Id,
+            PaymentMethod = "۱ ضامن",
+            HumanReviewDays = 3
         };
         var planDigital = new FacilityPlan
         {
@@ -512,40 +678,46 @@ public static class DbSeeder
             Title = "لوازم دیجیتال",
             Description = "تسهیلات لوازم دیجیتال",
             IsActive = true,
+            AmountBasis = Domain.Enums.AmountBasis.PercentageOfGoods,
             InterestRate = 26,
             MaxPercentageOfInvoice = 70,
             MaxAmount = 1_000_000_000,
             ProductCategoryId = digital.Id,
-            PaymentMethod = "بدون ضامن با چک صیادی"
+            AllowedCategoryCodes = "DIGITAL",
+            InquiryPackageId = pkgStandard.Id,
+            PaymentMethod = "بدون ضامن با چک صیادی",
+            HumanReviewDays = 0
         };
 
-        planHome.HumanReviewDays = 0; // بدون بررسی انسانی — پرداخت فوری باقیمانده
-        planCarUsed.HumanReviewDays = 5;
-        planCarZero.HumanReviewDays = 7;
-        planMedical.HumanReviewDays = 3;
-        planDigital.HumanReviewDays = 0;
         db.FacilityPlans.AddRange(planHome, planCarUsed, planCarZero, planMedical, planDigital);
         await db.SaveChangesAsync();
 
-        // Required collaterals for plans
+        // تضامین با گروه/تراز
         db.PlanRequiredCollaterals.AddRange(
-            new PlanRequiredCollateral { PlanId = planCarUsed.Id, CollateralType = "ضامن", MinCount = 2, IsMandatory = true },
-            new PlanRequiredCollateral { PlanId = planCarUsed.Id, CollateralType = "سند رهنی", MinCount = 1, IsMandatory = true },
-            new PlanRequiredCollateral { PlanId = planCarZero.Id, CollateralType = "وثیقه ملکی", MinCount = 1, IsMandatory = true },
-            new PlanRequiredCollateral { PlanId = planCarZero.Id, CollateralType = "چک صیادی", MinCount = 1, IsMandatory = false },
-            new PlanRequiredCollateral { PlanId = planHome.Id, CollateralType = "چک صیادی", MinCount = 1, IsMandatory = true },
-            new PlanRequiredCollateral { PlanId = planMedical.Id, CollateralType = "ضامن", MinCount = 1, IsMandatory = true }
+            new PlanRequiredCollateral { PlanId = planHome.Id, CollateralType = "چک صیادی", Title = "چک صیادی", GroupCode = "A", Weight = 1, MinCount = 1, IsMandatory = true, GuidanceText = "نمونه پر کردن چک صیادی را ببینید." },
+            new PlanRequiredCollateral { PlanId = planCarUsed.Id, CollateralType = "ضامن", Title = "ضامن معتبر", GroupCode = "A", Weight = 1, MinCount = 2, IsMandatory = true },
+            new PlanRequiredCollateral { PlanId = planCarUsed.Id, CollateralType = "سند رهنی", Title = "سند رهنی خودرو", GroupCode = "B", Weight = 2, MinCount = 1, IsMandatory = true },
+            new PlanRequiredCollateral { PlanId = planCarZero.Id, CollateralType = "وثیقه ملکی", Title = "وثیقه ملکی", GroupCode = "A", Weight = 3, MinCount = 1, IsMandatory = true },
+            new PlanRequiredCollateral { PlanId = planCarZero.Id, CollateralType = "چک صیادی", Title = "چک صیادی", GroupCode = "B", Weight = 1, MinCount = 1, IsMandatory = false },
+            new PlanRequiredCollateral { PlanId = planMedical.Id, CollateralType = "ضامن", Title = "ضامن", GroupCode = "A", Weight = 1, MinCount = 1, IsMandatory = true }
         );
 
-        // Inquiry requirements
-        db.PlanInquiryRequirements.AddRange(
-            new PlanInquiryRequirement { PlanId = planHome.Id, InquiryDefinitionId = inqIdentity.Id, Stage = "CreditCheck" },
-            new PlanInquiryRequirement { PlanId = planHome.Id, InquiryDefinitionId = inqShahkar.Id, Stage = "CreditCheck" },
-            new PlanInquiryRequirement { PlanId = planHome.Id, InquiryDefinitionId = inqFacilities.Id, Stage = "CreditCheck" },
-            new PlanInquiryRequirement { PlanId = planCarUsed.Id, InquiryDefinitionId = inqIdentity.Id, Stage = "CreditCheck" },
-            new PlanInquiryRequirement { PlanId = planCarUsed.Id, InquiryDefinitionId = inqCredit.Id, Stage = "CreditCheck" },
-            new PlanInquiryRequirement { PlanId = planCarZero.Id, InquiryDefinitionId = inqIdentity.Id, Stage = "CreditCheck" },
-            new PlanInquiryRequirement { PlanId = planCarZero.Id, InquiryDefinitionId = inqCredit.Id, Stage = "CreditCheck" }
+        // مدارک با گروه A (هویتی وزن ۱) و B (مالی وزن ۲)
+        db.PlanRequiredDocuments.AddRange(
+            new PlanRequiredDocument { PlanId = planHome.Id, DocumentType = "NationalCard", Title = "کارت ملی", GroupCode = "A", Weight = 1, IsMandatory = true, DisplayOrder = 1 },
+            new PlanRequiredDocument { PlanId = planHome.Id, DocumentType = "IdBook", Title = "شناسنامه", GroupCode = "A", Weight = 1, IsMandatory = false, DisplayOrder = 2 },
+            new PlanRequiredDocument { PlanId = planHome.Id, DocumentType = "SalarySlip", Title = "فیش حقوق", GroupCode = "B", Weight = 2, IsMandatory = false, DisplayOrder = 3 },
+            new PlanRequiredDocument { PlanId = planHome.Id, DocumentType = "BankStatement", Title = "گردش حساب", GroupCode = "B", Weight = 2, IsMandatory = false, DisplayOrder = 4 },
+            new PlanRequiredDocument { PlanId = planCarUsed.Id, DocumentType = "NationalCard", Title = "کارت ملی", GroupCode = "A", Weight = 1, IsMandatory = true, DisplayOrder = 1 },
+            new PlanRequiredDocument { PlanId = planCarUsed.Id, DocumentType = "VehicleCard", Title = "کارت خودرو", GroupCode = "B", Weight = 2, IsMandatory = true, DisplayOrder = 2 }
+        );
+
+        // حداقل هر گروه: A حداقل ۱، B حداقل ۱ (برای HOME می‌توان TotalWeight هم گذاشت)
+        db.PlanGroupRequirements.AddRange(
+            new PlanGroupRequirement { PlanId = planHome.Id, Kind = "Document", GroupCode = "A", MinCount = 1, Description = "حداقل یک مدرک هویتی" },
+            new PlanGroupRequirement { PlanId = planHome.Id, Kind = "Document", GroupCode = "B", MinCount = 1, Description = "حداقل یک مدرک مالی" },
+            new PlanGroupRequirement { PlanId = planCarUsed.Id, Kind = "Collateral", GroupCode = "A", MinCount = 2, Description = "دو ضامن" },
+            new PlanGroupRequirement { PlanId = planCarUsed.Id, Kind = "Collateral", GroupCode = "B", MinCount = 1, Description = "یک سند رهنی" }
         );
 
         await db.SaveChangesAsync();
@@ -580,14 +752,544 @@ public static class DbSeeder
 
         
         // Payment Gateways
-        db.PaymentGateways.AddRange(
-            new PaymentGateway { Code = "Mellat", Title = "بانک ملت", IsActive = true, DisplayOrder = 1 },
-            new PaymentGateway { Code = "Parsian", Title = "بانک پارسیان", IsActive = true, DisplayOrder = 2 },
-            new PaymentGateway { Code = "Melli", Title = "بانک ملی", IsActive = true, DisplayOrder = 3 }
-        );
+        var gwMellat = new PaymentGateway { Code = "Mellat", Title = "بانک ملت", IsActive = true, DisplayOrder = 1 };
+        var gwParsian = new PaymentGateway { Code = "Parsian", Title = "بانک پارسیان", IsActive = true, DisplayOrder = 2 };
+        var gwMelli = new PaymentGateway { Code = "Melli", Title = "بانک ملی", IsActive = true, DisplayOrder = 3 };
+        db.PaymentGateways.AddRange(gwMellat, gwParsian, gwMelli);
         await db.SaveChangesAsync();
 
-        logger.LogInformation("Database seeded successfully.");
+        // —— سناریوی دمو غنی: درخواست‌ها، اقساط، پرداخت، پیام، قرارداد PDF ——
+        await SeedDemoScenarioAsync(db, logger, demoCustomer, planHome, planCarUsed, planDigital,
+            inqIdentity, inqShahkar, inqFacilities, inqCredit, inqBounced, inqInternal,
+            gwMellat, homeAppliances, carDomestic);
+
+        logger.LogInformation("Database seeded successfully (including demo scenario).");
+    }
+
+    /// <summary>
+    /// درخواست‌های نمونه برای مشتری دمو با وضعیت‌های مختلف و داده‌های وابسته.
+    /// </summary>
+    private static async Task SeedDemoScenarioAsync(
+        ApplicationDbContext db,
+        ILogger logger,
+        Person customer,
+        FacilityPlan planHome,
+        FacilityPlan planCarUsed,
+        FacilityPlan planDigital,
+        InquiryDefinition inqIdentity,
+        InquiryDefinition inqShahkar,
+        InquiryDefinition inqFacilities,
+        InquiryDefinition inqCredit,
+        InquiryDefinition inqBounced,
+        InquiryDefinition inqInternal,
+        PaymentGateway gateway,
+        ProductCategory? homeCat,
+        ProductCategory? carCat)
+    {
+        var now = DateTime.UtcNow;
+        var today = DateOnly.FromDateTime(DateTime.Today);
+
+        // —— ۱) قرارداد جاری (Active) — در حال بازپرداخت ——
+        var reqActive = new FacilityRequest
+        {
+            RequestNumber = "14030801-101",
+            CustomerId = customer.Id,
+            SelectedPlanId = planHome.Id,
+            ProductCategoryId = homeCat?.Id,
+            Status = RequestStatus.Active,
+            WizardStep = "Done",
+            RequestedAmount = 180_000_000,
+            ApprovedAmount = 180_000_000,
+            FacilityAmountRial = 180_000_000,
+            CartTotalRial = 250_000_000,
+            RemainingPayableRial = 0,
+            InstallmentCount = 12,
+            InterestRate = 26,
+            SubmittedAt = now.AddMonths(-4),
+            ApprovedAt = now.AddMonths(-4).AddDays(2),
+            ContractedAt = now.AddMonths(-4).AddDays(3),
+            Notes = "قرارداد جاری — در حال پرداخت اقساط"
+        };
+        db.FacilityRequests.Add(reqActive);
+        await db.SaveChangesAsync();
+
+        db.RequestItems.Add(new RequestItem
+        {
+            RequestId = reqActive.Id,
+            Title = "ماشین لباسشویی پاکشوما",
+            UnitPrice = 165_990_000,
+            Quantity = 1
+        });
+
+        // ۱۲ قسط: ۴ پرداخت‌شده، ۱ سررسید، بقیه آینده
+        var activeInstallments = BuildPmtSchedule(reqActive.Id, 180_000_000m, 26m, 12, today.AddMonths(-4));
+        for (var i = 0; i < activeInstallments.Count; i++)
+        {
+            var inst = activeInstallments[i];
+            if (i < 4)
+            {
+                inst.Status = InstallmentStatus.Paid;
+                inst.PaidAmount = inst.TotalAmount;
+                inst.PaidAt = inst.DueDate.ToDateTime(TimeOnly.MinValue).AddDays(1);
+                inst.PaymentTrackingCode = $"PAY-A-{i + 1:D3}";
+            }
+            else if (i == 4)
+            {
+                inst.Status = InstallmentStatus.Due;
+            }
+            db.Installments.Add(inst);
+        }
+        await db.SaveChangesAsync();
+
+        // پرداخت‌های اقساط پرداخت‌شده
+        foreach (var inst in activeInstallments.Where(x => x.Status == InstallmentStatus.Paid))
+        {
+            db.PaymentTransactions.Add(new PaymentTransaction
+            {
+                RequestId = reqActive.Id,
+                InstallmentId = inst.Id,
+                GatewayId = gateway.Id,
+                Amount = inst.TotalAmount,
+                Status = "Success",
+                TrackingCode = inst.PaymentTrackingCode,
+                GatewayRefId = Guid.NewGuid().ToString("N")[..12],
+                Description = $"قسط {inst.InstallmentNumber}",
+                PaidAt = inst.PaidAt
+            });
+        }
+
+        db.ContractDocuments.Add(new ContractDocument
+        {
+            RequestId = reqActive.Id,
+            Title = "قرارداد تسهیلات لوازم خانگی",
+            FileUrl = "/contracts/demo-active-signed.pdf",
+            FileSizeBytes = 48_000,
+            IsElectronicallySigned = true,
+            SignatureProvider = "امضای الکترونیک دولتی (نمونه)",
+            SignatureTrackingCode = "ESIGN-ACT-14030801",
+            SignedAtUtc = reqActive.ContractedAt,
+            SignerNationalId = customer.NationalId,
+            SignerFullName = $"{customer.FirstName} {customer.LastName}"
+        });
+
+        // —— ۲) قرارداد تسویه‌شده (Settled) ——
+        var reqSettled = new FacilityRequest
+        {
+            RequestNumber = "14030115-055",
+            CustomerId = customer.Id,
+            SelectedPlanId = planDigital.Id,
+            ProductCategoryId = homeCat?.Id, // دیجیتال/خانگی نمونه
+            Status = RequestStatus.Settled,
+            WizardStep = "Done",
+            RequestedAmount = 90_000_000,
+            ApprovedAmount = 90_000_000,
+            FacilityAmountRial = 90_000_000,
+            CartTotalRial = 120_000_000,
+            RemainingPayableRial = 0,
+            InstallmentCount = 6,
+            InterestRate = 24,
+            SubmittedAt = now.AddMonths(-10),
+            ApprovedAt = now.AddMonths(-10).AddDays(1),
+            ContractedAt = now.AddMonths(-10).AddDays(2),
+            Notes = "تسویه کامل"
+        };
+        db.FacilityRequests.Add(reqSettled);
+        await db.SaveChangesAsync();
+
+        db.RequestItems.Add(new RequestItem
+        {
+            RequestId = reqSettled.Id,
+            Title = "گوشی سامسونگ Galaxy A35",
+            UnitPrice = 210_040_000,
+            Quantity = 1
+        });
+
+        var settledInst = BuildPmtSchedule(reqSettled.Id, 90_000_000m, 24m, 6, today.AddMonths(-10));
+        foreach (var inst in settledInst)
+        {
+            inst.Status = InstallmentStatus.Paid;
+            inst.PaidAmount = inst.TotalAmount;
+            inst.PaidAt = inst.DueDate.ToDateTime(TimeOnly.MinValue).AddDays(2);
+            inst.PaymentTrackingCode = $"PAY-S-{inst.InstallmentNumber:D3}";
+            db.Installments.Add(inst);
+        }
+        await db.SaveChangesAsync();
+
+        foreach (var inst in settledInst)
+        {
+            db.PaymentTransactions.Add(new PaymentTransaction
+            {
+                RequestId = reqSettled.Id,
+                InstallmentId = inst.Id,
+                GatewayId = gateway.Id,
+                Amount = inst.TotalAmount,
+                Status = "Success",
+                TrackingCode = inst.PaymentTrackingCode,
+                GatewayRefId = Guid.NewGuid().ToString("N")[..12],
+                Description = $"قسط تسویه‌شده {inst.InstallmentNumber}",
+                PaidAt = inst.PaidAt
+            });
+        }
+
+        db.ContractDocuments.Add(new ContractDocument
+        {
+            RequestId = reqSettled.Id,
+            Title = "قرارداد تسهیلات دیجیتال — تسویه",
+            FileUrl = "/contracts/demo-settled-signed.pdf",
+            FileSizeBytes = 52_000,
+            IsElectronicallySigned = true,
+            SignatureProvider = "امضای الکترونیک دولتی (نمونه)",
+            SignatureTrackingCode = "ESIGN-SET-14030115",
+            SignedAtUtc = reqSettled.ContractedAt,
+            SignerNationalId = customer.NationalId,
+            SignerFullName = $"{customer.FirstName} {customer.LastName}"
+        });
+
+        // —— ۳) درخواست در مرحله اعتبارسنجی با استعلام قرمز ——
+        var reqCredit = new FacilityRequest
+        {
+            RequestNumber = "14030920-201",
+            CustomerId = customer.Id,
+            SelectedPlanId = planCarUsed.Id,
+            ProductCategoryId = carCat?.Id,
+            Status = RequestStatus.CreditChecking,
+            WizardStep = "Inquiry",
+            RequestedAmount = 2_500_000_000,
+            FacilityAmountRial = 2_500_000_000,
+            GoodsAmountRial = 5_000_000_000,
+            GoodsAmountIsApproximate = true,
+            InstallmentsAreApproximate = true,
+            InstallmentCount = 24,
+            InterestRate = 23,
+            SubmittedAt = now.AddDays(-2),
+            Notes = "استعلام درجه اعتباری خارج از محدوده بسته خودرو"
+        };
+        db.FacilityRequests.Add(reqCredit);
+        await db.SaveChangesAsync();
+
+        db.RequestItems.Add(new RequestItem
+        {
+            RequestId = reqCredit.Id,
+            Title = "پژو ۲۰۷ (اعلامی مالک — حدودی)",
+            Description = "ثبت کالای خودرو؛ منتظر تأیید کارشناس",
+            UnitPrice = 5_000_000_000,
+            Quantity = 1,
+            IsApproximate = true
+        });
+
+        // استعلام‌ها: چند سبز + یک قرمز (رتبه پایین) + یک سفید
+        var inqDate = now.AddHours(-6);
+        db.PersonInquiries.AddRange(
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqIdentity.Id,
+                RequestId = reqCredit.Id,
+                InquiryDate = inqDate,
+                ExpiresAt = inqDate.AddMinutes(inqIdentity.ValidityMinutes),
+                ResultJson = """{"matched":true,"fullName":"علی رضایی"}""",
+                NormalizedJson = """{"matched":true,"fullName":"علی رضایی"}""",
+                DisplayText = "تأیید هویت",
+                IsSuccessful = true,
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.InRange
+            },
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqCredit.Id,
+                RequestId = reqCredit.Id,
+                InquiryDate = inqDate,
+                ExpiresAt = inqDate.AddMinutes(inqCredit.ValidityMinutes),
+                ResultJson = """{"grade":"D"}""",
+                NormalizedJson = """{"grade":"D"}""",
+                DisplayText = "رتبه D — خارج از محدوده بسته خودرو (حداقل B+)",
+                IsSuccessful = true,
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.OutOfRange // قرمز
+            },
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqBounced.Id,
+                RequestId = reqCredit.Id,
+                InquiryDate = inqDate,
+                ExpiresAt = inqDate.AddMinutes(inqBounced.ValidityMinutes),
+                ResultJson = """{"hasBounced":false,"count":0}""",
+                NormalizedJson = """{"hasBounced":false,"count":0}""",
+                DisplayText = "بدون چک برگشتی",
+                IsSuccessful = true,
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.InRange
+            },
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqInternal.Id,
+                RequestId = reqCredit.Id,
+                InquiryDate = inqDate,
+                ExpiresAt = inqDate.AddMinutes(60),
+                ResultJson = "{}",
+                NormalizedJson = "{}",
+                DisplayText = "خطا در ارتباط با سامانه لیزینگ",
+                IsSuccessful = false,
+                ErrorMessage = "Timeout",
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.NoResult // زرد
+            }
+        );
+
+        // —— ۴) درخواست در مرحله تضامین (چک صیادی + راهنما) ——
+        var reqCollateral = new FacilityRequest
+        {
+            RequestNumber = "14030922-202",
+            CustomerId = customer.Id,
+            SelectedPlanId = planHome.Id,
+            ProductCategoryId = homeCat?.Id,
+            Status = RequestStatus.PendingGuarantor,
+            WizardStep = "Collateral",
+            RequestedAmount = 120_000_000,
+            FacilityAmountRial = 120_000_000,
+            CartTotalRial = 170_000_000,
+            RemainingPayableRial = 50_000_000,
+            InstallmentCount = 18,
+            InterestRate = 26,
+            SubmittedAt = now.AddDays(-1),
+            Notes = "منتظر آپلود تصویر چک صیادی"
+        };
+        db.FacilityRequests.Add(reqCollateral);
+        await db.SaveChangesAsync();
+
+        db.RequestItems.Add(new RequestItem
+        {
+            RequestId = reqCollateral.Id,
+            Title = "جاروبرقی رباتیک شیائومی",
+            UnitPrice = 329_990_000,
+            Quantity = 1
+        });
+
+        // استعلام‌های سبز کامل برای این درخواست
+        db.PersonInquiries.AddRange(
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqIdentity.Id,
+                RequestId = reqCollateral.Id,
+                InquiryDate = now.AddDays(-1),
+                ExpiresAt = now.AddDays(1),
+                ResultJson = """{"matched":true}""",
+                NormalizedJson = """{"matched":true}""",
+                IsSuccessful = true,
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.InRange,
+                ReusedFromCache = true
+            },
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqShahkar.Id,
+                RequestId = reqCollateral.Id,
+                InquiryDate = now.AddDays(-1),
+                ExpiresAt = now.AddDays(1),
+                ResultJson = """{"matched":true}""",
+                NormalizedJson = """{"matched":true}""",
+                IsSuccessful = true,
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.InRange,
+                ReusedFromCache = true
+            },
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqFacilities.Id,
+                RequestId = reqCollateral.Id,
+                InquiryDate = now.AddDays(-1),
+                ExpiresAt = now.AddHours(12),
+                ResultJson = """{"OverdueCount":0,"OverdueAmount":0}""",
+                NormalizedJson = """{"OverdueCount":0,"OverdueAmount":0}""",
+                IsSuccessful = true,
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.InRange
+            },
+            new PersonInquiry
+            {
+                PersonId = customer.Id,
+                InquiryDefinitionId = inqCredit.Id,
+                RequestId = reqCollateral.Id,
+                InquiryDate = now.AddDays(-1),
+                ExpiresAt = now.AddHours(12),
+                ResultJson = """{"grade":"B+"}""",
+                NormalizedJson = """{"grade":"B+"}""",
+                IsSuccessful = true,
+                IsPaid = true,
+                ComplianceStatus = InquiryComplianceStatus.InRange
+            }
+        );
+
+        db.RequestCollaterals.Add(new RequestCollateral
+        {
+            RequestId = reqCollateral.Id,
+            CollateralType = "چک صیادی",
+            Title = "چک صیادی — در انتظار آپلود تصویر",
+            GroupCode = "A",
+            Weight = 1,
+            EstimatedValue = 120_000_000,
+            Status = "Pending",
+            DetailsJson = """{"guidanceKey":"cheque-sayadi","hint":"قبل از ارسال اصل چک، تصویر چک را بارگذاری کنید. تاریخ، مبلغ به عدد و حروف، و در وجه شرکت را مطابق نمونه پر کنید."}"""
+        });
+
+        // اقساط حدودی برای درخواست تضامین
+        foreach (var inst in BuildPmtSchedule(reqCollateral.Id, 120_000_000m, 26m, 18, today.AddMonths(1)))
+            db.Installments.Add(inst);
+
+        // —— ۵) درخواست خودرو با فرم ثبت کالای مالک (Draft / ثبت کالا) ——
+        var reqVehicle = new FacilityRequest
+        {
+            RequestNumber = "14030925-203",
+            CustomerId = customer.Id,
+            SelectedPlanId = planCarUsed.Id,
+            ProductCategoryId = carCat?.Id,
+            Status = RequestStatus.Draft,
+            WizardStep = "GoodsRegistration",
+            GoodsAmountRial = 4_800_000_000,
+            GoodsAmountIsApproximate = true,
+            InstallmentsAreApproximate = true,
+            RequestedAmount = 2_400_000_000,
+            FacilityAmountRial = 2_400_000_000,
+            InstallmentCount = 36,
+            InterestRate = 23,
+            Notes = "ثبت مشخصات خودرو سواری توسط مشتری — منتظر بررسی کارشناس"
+        };
+        db.FacilityRequests.Add(reqVehicle);
+        await db.SaveChangesAsync();
+
+        db.RequestItems.Add(new RequestItem
+        {
+            RequestId = reqVehicle.Id,
+            Title = "دنا پلاس توربو — مدل ۱۴۰۲",
+            Description = """{"brand":"ایران‌خودرو","model":"دنا پلاس توربو","year":1402,"color":"سفید","chassis":"IR1234567890XYZ","ownerName":"علی رضایی","ownerMobile":"09123456789","ownerPriceRial":4800000000,"city":"تهران","notes":"کارکرد ۴۵ هزار کیلومتر"}""",
+            UnitPrice = 4_800_000_000,
+            Quantity = 1,
+            IsApproximate = true
+        });
+
+        // لاگ وضعیت‌ها
+        db.RequestStatusLogs.AddRange(
+            new RequestStatusLog { RequestId = reqActive.Id, FromStatus = RequestStatus.Approved, ToStatus = RequestStatus.Active, Description = "انعقاد قرارداد", ChangedBy = "System" },
+            new RequestStatusLog { RequestId = reqSettled.Id, FromStatus = RequestStatus.Active, ToStatus = RequestStatus.Settled, Description = "تسویه کامل اقساط", ChangedBy = "System" },
+            new RequestStatusLog { RequestId = reqCredit.Id, FromStatus = RequestStatus.Draft, ToStatus = RequestStatus.CreditChecking, Description = "ورود به اعتبارسنجی", ChangedBy = "Customer" },
+            new RequestStatusLog { RequestId = reqCollateral.Id, FromStatus = RequestStatus.CreditChecking, ToStatus = RequestStatus.PendingGuarantor, Description = "ورود به مرحله تضامین", ChangedBy = "Customer" }
+        );
+
+        // —— پیام‌های داشبورد ——
+        db.CustomerMessages.AddRange(
+            new CustomerMessage
+            {
+                PersonId = customer.Id,
+                RequestId = reqActive.Id,
+                MessageType = "InstallmentDue",
+                Title = "سررسید قسط ۵ قرارداد ۱۴۰۳۰۸۰۱-۱۰۱",
+                Body = "قسط شماره ۵ قرارداد لوازم خانگی سررسید شده است. از منوی پرداخت‌ها می‌توانید تسویه کنید.",
+                ActionUrl = "/payments",
+                CreatedAt = now.AddHours(-5)
+            },
+            new CustomerMessage
+            {
+                PersonId = customer.Id,
+                RequestId = reqActive.Id,
+                MessageType = "RequestStatus",
+                Title = "قرارداد شما فعال شد",
+                Body = "قرارداد تسهیلات لوازم خانگی منعقد و جدول اقساط در داشبورد قابل مشاهده است. فایل PDF امضاشده از جزئیات درخواست قابل دانلود است.",
+                ActionUrl = $"/request/{reqActive.Id}",
+                IsRead = true,
+                ReadAt = now.AddMonths(-4).AddDays(4),
+                CreatedAt = reqActive.ContractedAt ?? now.AddMonths(-4)
+            },
+            new CustomerMessage
+            {
+                PersonId = customer.Id,
+                RequestId = reqSettled.Id,
+                MessageType = "RequestStatus",
+                Title = "تسویه کامل قرارداد",
+                Body = "تمام اقساط قرارداد دیجیتال پرداخت و وضعیت به «تسویه شده» تغییر یافت.",
+                ActionUrl = $"/request/{reqSettled.Id}",
+                IsRead = true,
+                CreatedAt = now.AddMonths(-4)
+            },
+            new CustomerMessage
+            {
+                PersonId = customer.Id,
+                RequestId = reqCredit.Id,
+                MessageType = "RequestStatus",
+                Title = "نتیجه استعلام خارج از محدوده",
+                Body = "درجه اعتباری (D) با حداقل موردنیاز بسته خودرو (B+) مطابقت ندارد. لطفاً طرح دیگری انتخاب کنید یا پس از بهبود رتبه مجدداً اقدام نمایید.",
+                ActionUrl = $"/request/{reqCredit.Id}",
+                CreatedAt = now.AddHours(-5)
+            },
+            new CustomerMessage
+            {
+                PersonId = customer.Id,
+                RequestId = reqCollateral.Id,
+                MessageType = "RequestStatus",
+                Title = "تکمیل تضامین — چک صیادی",
+                Body = "لطفاً تصویر چک صیادی را مطابق راهنمای پر کردن در مرحله تضامین بارگذاری کنید.",
+                ActionUrl = $"/request/{reqCollateral.Id}",
+                CreatedAt = now.AddHours(-20)
+            },
+            new CustomerMessage
+            {
+                PersonId = customer.Id,
+                RequestId = reqVehicle.Id,
+                MessageType = "System",
+                Title = "ثبت کالای خودرو",
+                Body = "مشخصات خودرو سواری ثبت شد. پس از تأیید کارشناس، مبالغ اقساط از حالت حدودی خارج می‌شوند.",
+                ActionUrl = $"/request/{reqVehicle.Id}",
+                CreatedAt = now.AddHours(-2)
+            }
+        );
+
+        await db.SaveChangesAsync();
+        logger.LogInformation(
+            "Demo scenario seeded: Active={A}, Settled={S}, CreditRed={C}, Collateral={G}, VehicleGoods={V}",
+            reqActive.RequestNumber, reqSettled.RequestNumber, reqCredit.RequestNumber,
+            reqCollateral.RequestNumber, reqVehicle.RequestNumber);
+    }
+
+    /// <summary>جدول اقساط ساده بر اساس نرخ سالانه و تعداد (تقریب PMT)</summary>
+    private static List<Installment> BuildPmtSchedule(
+        Guid requestId, decimal principal, decimal annualRatePercent, int count, DateOnly firstDue)
+    {
+        var list = new List<Installment>();
+        if (count <= 0) return list;
+        var monthlyRate = annualRatePercent / 100m / 12m;
+        decimal pmt;
+        if (monthlyRate == 0)
+            pmt = Math.Round(principal / count, 0);
+        else
+        {
+            var factor = (decimal)Math.Pow(1 + (double)monthlyRate, count);
+            pmt = Math.Round(principal * monthlyRate * factor / (factor - 1), 0);
+        }
+
+        var remaining = principal;
+        for (var i = 1; i <= count; i++)
+        {
+            var interest = Math.Round(remaining * monthlyRate, 0);
+            var prin = pmt - interest;
+            if (i == count) prin = remaining;
+            remaining -= prin;
+            list.Add(new Installment
+            {
+                RequestId = requestId,
+                InstallmentNumber = i,
+                DueDate = firstDue.AddMonths(i - 1),
+                PrincipalAmount = prin,
+                InterestAmount = interest,
+                TotalAmount = prin + interest,
+                Status = InstallmentStatus.Pending
+            });
+        }
+        return list;
     }
 
     private static async Task SeedProductsOnlyAsync(ApplicationDbContext db, ILogger logger)

@@ -31,4 +31,6 @@ API پیش‌فرض: `http://localhost:5080`
 |------|--------|
 | [TECHNICAL.md](TECHNICAL.md) | معماری و نمای کلی فنی |
 | [docs/database-and-wizard.md](docs/database-and-wizard.md) | جداول دیتابیس + User Story ویزارد و طرح‌ها |
+| [docs/wizard-process-walkthrough.md](docs/wizard-process-walkthrough.md) | روایت کامل ویزارد با کوئری و داده Seed |
+| [docs/architecture-simplification.md](docs/architecture-simplification.md) | ساده‌سازی طرح / بسته اعتبارسنجی / گروه مدارک |
 

@@ -18,6 +18,9 @@
             <button type="button" class="side-link @(Section=="requests"?"active":"")" @onclick='() => Section = "requests"'>
                 <i class="fa-solid fa-file-lines"></i> درخواست‌ها
             </button>
+            <button type="button" class="side-link @(Section=="payments"?"active":"")" @onclick='() => Section = "payments"'>
+                <i class="fa-solid fa-money-bill-wave"></i> پرداخت‌ها
+            </button>
             <button type="button" class="side-link @(Section=="messages"?"active":"")" @onclick='() => Section = "messages"'>
                 <i class="fa-regular fa-envelope"></i> پیام‌ها
             </button>
@@ -25,7 +28,7 @@
                 <i class="fa-solid fa-file-contract"></i> قراردادها و اقساط
             </button>
             <button type="button" class="side-link @(Section=="profile"?"active":"")" @onclick="OpenProfile">
-                <i class="fa-regular fa-id-card"></i> پروفایل
+                <i class="fa-regular fa-id-card"></i> اطلاعات حساب کاربری
             </button>
             <a class="side-link" href="request/new"><i class="fa-solid fa-plus"></i> درخواست جدید</a>
         </nav>
@@ -77,28 +80,38 @@
                                     <td><span class="badge @StatusClass(r.Status)">@StatusFa(r.Status)</span></td>
                                     <td>@(r.RequestedAmount?.ToString("N0") ?? "—")</td>
                                     <td class="ops">
-                                        @if (r.Status is "Draft" or null)
+                                        @if (r.Status is "Draft" or "CreditChecking" or null)
                                         {
                                             <a class="btn btn-sm btn-outline-primary" href="request/@r.Id">ادامه</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده استعلام‌ها</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="@($"request/{r.Id}/vehicle-goods")">ثبت کالای خودرو</a>
+                                        }
+                                        else if (r.Status is "PendingDocuments" or "PendingGuarantor")
+                                        {
+                                            <a class="btn btn-sm btn-outline-primary" href="request/@r.Id">ادامه</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده مدارک</a>
                                         }
                                         else if (r.Status == "Approved")
                                         {
                                             <a class="btn btn-sm btn-danger"
                                                href="@($"checkout/remaining?requestId={r.Id}&amount={r.RemainingPayableRial ?? 0}")">ادامه خرید</a>
-                                            <a class="btn btn-sm btn-outline-primary" href="installments">اقساط</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="installments">جدول اقساط</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">چاپ قرارداد</a>
                                         }
                                         else if (r.Status == "UnderReview")
                                         {
                                             <span class="small text-muted">در حال بررسی انسانی</span>
+                                            <a class="btn btn-sm btn-outline-secondary" href="request/@r.Id">مشاهده مدارک</a>
                                         }
                                         else if (r.Status == "HumanReviewExpired")
                                         {
                                             <span class="badge bg-warning text-dark">انقضای مهلت بررسی</span>
                                         }
-                                        else if (r.Status is "Active" or "Contracted")
+                                        else if (r.Status is "Active" or "Contracted" or "Settled")
                                         {
-                                            <a class="btn btn-sm btn-outline-primary" href="installments">اقساط</a>
-                                            <a class="btn btn-sm btn-outline-secondary" href="payments">پرداخت‌ها</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="installments">جدول اقساط</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="payments">پرداخت‌های قرارداد</a>
+                                            <a class="btn btn-sm btn-outline-danger" href="@($"api/requests/{r.Id}/contracts")" target="_blank">قرارداد PDF / امضا</a>
                                         }
                                         else
                                         {
@@ -115,16 +128,31 @@
         else if (Section == "messages")
         {
             <h5 class="mb-3">پیام‌ها</h5>
-            <div class="list-group">
-                <div class="list-group-item">
-                    <div class="fw-semibold">خوش‌آمدید</div>
-                    <div class="small text-muted">به سامانه راهکار خوش آمدید.</div>
+            @if (DashMessages is null)
+            {
+                <div class="text-muted">در حال بارگذاری…</div>
+            }
+            else if (DashMessages.Count == 0)
+            {
+                <div class="text-muted">پیامی ثبت نشده است.</div>
+            }
+            else
+            {
+                <div class="list-group">
+                    @foreach (var m in DashMessages.Take(20))
+                    {
+                        <div class="list-group-item @(m.IsRead ? "" : "list-group-item-warning")">
+                            <div class="fw-semibold">@m.Title</div>
+                            <div class="small text-muted">@m.Body</div>
+                            <div class="small text-secondary">@m.CreatedAt.ToLocalTime().ToString("yyyy/MM/dd HH:mm") · @(m.MessageType)</div>
+                            @if (!string.IsNullOrEmpty(m.ActionUrl))
+                            {
+                                <a class="btn btn-sm btn-outline-danger mt-1" href="@m.ActionUrl.TrimStart('/')">مشاهده</a>
+                            }
+                        </div>
+                    }
                 </div>
-                <div class="list-group-item">
-                    <div class="fw-semibold">یادآوری مدارک</div>
-                    <div class="small text-muted">در صورت درخواست فعال، مدارک خود را تکمیل کنید.</div>
-                </div>
-            </div>
+            }
         }
         else if (Section == "contracts")
         {
@@ -365,6 +393,7 @@
     [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
     private string Section = "home";
     private List<RequestDto>? Requests;
+    private List<CustomerMessageDto>? DashMessages;
     private bool Loading = true;
 
     private bool _profileLoading, _profileSaving, _profileOk, _identityLocked;
@@ -391,11 +420,17 @@
         try
         {
             if (Auth.PersonId is Guid pid)
+            {
                 Requests = await Api.GetCustomerRequestsAsync(pid) ?? new();
+                DashMessages = await Api.GetMessagesAsync(pid) ?? new();
+            }
             else
+            {
                 Requests = new();
+                DashMessages = new();
+            }
         }
-        catch { Requests = new(); }
+        catch { Requests = new(); DashMessages = new(); }
         finally { Loading = false; }
 
         if (Section == "profile") await LoadProfile();

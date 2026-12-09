@@ -19,10 +19,17 @@ public class PlanEligibilityService(
     public async Task<PlanEligibilityEvaluation> EvaluatePlanAsync(
         Guid planId, Guid personId, CancellationToken ct = default)
     {
-        var rules = await db.PlanEligibilityRules.AsNoTracking()
-            .Where(r => r.PlanId == planId && r.IsActive && !r.IsDeleted)
-            .OrderBy(r => r.DisplayOrder)
-            .ToListAsync(ct);
+        var packageId = await db.FacilityPlans.AsNoTracking()
+            .Where(p => p.Id == planId)
+            .Select(p => p.InquiryPackageId)
+            .FirstOrDefaultAsync(ct);
+
+        var rules = packageId is null
+            ? new List<InquiryPackageRule>()
+            : await db.InquiryPackageRules.AsNoTracking()
+                .Where(r => r.PackageId == packageId && r.IsActive && !r.IsDeleted)
+                .OrderBy(r => r.DisplayOrder)
+                .ToListAsync(ct);
 
         var eval = new PlanEligibilityEvaluation { PlanId = planId };
         if (rules.Count == 0)
@@ -72,7 +79,7 @@ public class PlanEligibilityService(
     }
 
     private EligibilityRuleResult EvaluateOne(
-        PlanEligibilityRule rule,
+        InquiryPackageRule rule,
         List<PersonInquiry> results,
         Dictionary<string, Guid> codeToId,
         List<InquiryOutputDefinition> outputDefs)
@@ -173,7 +180,7 @@ public class PlanEligibilityService(
         return res;
     }
 
-    private static string BuildExpectedSummary(PlanEligibilityRule rule)
+    private static string BuildExpectedSummary(InquiryPackageRule rule)
     {
         var op = rule.Operator switch
         {
@@ -206,7 +213,7 @@ public class PlanEligibilityService(
         return $"{op} {rule.ExpectedValue}";
     }
 
-    private static bool Compare(object actual, PlanEligibilityRule rule)
+    private static bool Compare(object actual, InquiryPackageRule rule)
     {
         switch (rule.Operator)
         {

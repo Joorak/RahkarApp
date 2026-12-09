@@ -20,7 +20,9 @@ public class AdminPlanService : IAdminPlanService
     public async Task<FacilityPlan?> GetByIdAsync(Guid id, CancellationToken ct = default)
         => await _db.FacilityPlans
             .Include(p => p.RequiredCollaterals)
-            .Include(p => p.InquiryRequirements)
+            .Include(p => p.RequiredDocuments)
+            .Include(p => p.GroupRequirements)
+            .Include(p => p.InquiryPackage)
             .FirstOrDefaultAsync(p => p.Id == id, ct);
 
     public async Task<FacilityPlan> CreateAsync(FacilityPlan plan, CancellationToken ct = default)
@@ -52,7 +54,14 @@ public class AdminPlanService : IAdminPlanService
         existing.InstallmentIntervalMonths = plan.InstallmentIntervalMonths;
         existing.ProductCategoryId = plan.ProductCategoryId;
         existing.SupplierId = plan.SupplierId;
-        existing.MinCreditScore = plan.MinCreditScore;
+        existing.InquiryPackageId = plan.InquiryPackageId;
+        existing.AmountBasis = plan.AmountBasis;
+        existing.AllowedCategoryCodes = plan.AllowedCategoryCodes;
+        existing.HumanReviewDays = plan.HumanReviewDays;
+        existing.DocumentGroupMode = plan.DocumentGroupMode;
+        existing.DocumentMinTotalWeight = plan.DocumentMinTotalWeight;
+        existing.CollateralGroupMode = plan.CollateralGroupMode;
+        existing.CollateralMinTotalWeight = plan.CollateralMinTotalWeight;
         existing.LatePaymentPenaltyFormula = plan.LatePaymentPenaltyFormula;
         existing.PaymentMethod = plan.PaymentMethod;
         existing.UpdatedAt = DateTime.UtcNow;

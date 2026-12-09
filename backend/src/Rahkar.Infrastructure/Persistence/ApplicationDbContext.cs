@@ -11,6 +11,10 @@ public class ApplicationDbContext : DbContext
 
     public DbSet<Person> Persons => Set<Person>();
     public DbSet<InquiryDefinition> InquiryDefinitions => Set<InquiryDefinition>();
+    public DbSet<InquiryOutputDefinition> InquiryOutputDefinitions => Set<InquiryOutputDefinition>();
+    public DbSet<InquiryPackage> InquiryPackages => Set<InquiryPackage>();
+    public DbSet<InquiryPackageItem> InquiryPackageItems => Set<InquiryPackageItem>();
+    public DbSet<InquiryPackageRule> InquiryPackageRules => Set<InquiryPackageRule>();
     public DbSet<PersonInquiry> PersonInquiries => Set<PersonInquiry>();
     public DbSet<PersonAttributeDefinition> PersonAttributeDefinitions => Set<PersonAttributeDefinition>();
     public DbSet<PersonAttribute> PersonAttributes => Set<PersonAttribute>();
@@ -22,10 +26,8 @@ public class ApplicationDbContext : DbContext
     public DbSet<ProductReservation> ProductReservations => Set<ProductReservation>();
     public DbSet<FacilityPlan> FacilityPlans => Set<FacilityPlan>();
     public DbSet<PlanRequiredCollateral> PlanRequiredCollaterals => Set<PlanRequiredCollateral>();
-    public DbSet<PlanInquiryRequirement> PlanInquiryRequirements => Set<PlanInquiryRequirement>();
     public DbSet<PlanRequiredDocument> PlanRequiredDocuments => Set<PlanRequiredDocument>();
-    public DbSet<PlanEligibilityRule> PlanEligibilityRules => Set<PlanEligibilityRule>();
-    public DbSet<InquiryOutputDefinition> InquiryOutputDefinitions => Set<InquiryOutputDefinition>();
+    public DbSet<PlanGroupRequirement> PlanGroupRequirements => Set<PlanGroupRequirement>();
     public DbSet<FacilityRequest> FacilityRequests => Set<FacilityRequest>();
     public DbSet<RequestItem> RequestItems => Set<RequestItem>();
     public DbSet<RequestGuarantor> RequestGuarantors => Set<RequestGuarantor>();
@@ -35,15 +37,39 @@ public class ApplicationDbContext : DbContext
     public DbSet<Installment> Installments => Set<Installment>();
     public DbSet<PaymentGateway> PaymentGateways => Set<PaymentGateway>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<CustomerMessage> CustomerMessages => Set<CustomerMessage>();
+    public DbSet<ContractDocument> ContractDocuments => Set<ContractDocument>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
-        // Apply configurations from assembly
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(ApplicationDbContext).Assembly);
 
-        // Soft delete filter
+        modelBuilder.Entity<InquiryPackageItem>()
+            .HasOne(x => x.Package)
+            .WithMany(p => p.Items)
+            .HasForeignKey(x => x.PackageId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<InquiryPackageRule>()
+            .HasOne(x => x.Package)
+            .WithMany(p => p.Rules)
+            .HasForeignKey(x => x.PackageId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<FacilityPlan>()
+            .HasOne(x => x.InquiryPackage)
+            .WithMany(p => p.Plans)
+            .HasForeignKey(x => x.InquiryPackageId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        modelBuilder.Entity<PlanGroupRequirement>()
+            .HasOne(x => x.Plan)
+            .WithMany(p => p.GroupRequirements)
+            .HasForeignKey(x => x.PlanId)
+            .OnDelete(DeleteBehavior.Cascade);
+
         foreach (var entityType in modelBuilder.Model.GetEntityTypes())
         {
             if (typeof(Domain.Common.BaseEntity).IsAssignableFrom(entityType.ClrType))

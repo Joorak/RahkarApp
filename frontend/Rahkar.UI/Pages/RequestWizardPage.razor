@@ -1,8 +1,7 @@
 @*
-  ویزارد تسهیلات — ورودی: سبد خرید (WizardCart، اختیاری) و/یا شناسه گروه کالا (categoryId)
-  مراحل: ۱ اعتبارسنجی · ۲ انتخاب طرح · ۳ تضامین · ۴ مدارک
-  ورود بدون لاگین → /login
-  سبد خالی فعلاً مجاز نیست (فاز بعد)
+  ویزارد تسهیلات — معماری ساده‌شده
+  مراحل: ۱ انتخاب طرح · ۲ اعتبارسنجی (بسته طرح) · ۳ تضامین · ۴ مدارک
+  لاگین اجباری قبل از ورود · گروه کالا از لینک/سبد/فیلتر صفحه طرح
 *@
 @page "/request/new"
 @page "/request/{RequestId:guid}"
@@ -112,23 +111,36 @@ else
         <div class="alert @(MsgOk ? "alert-success" : "alert-warning") py-2">@Message</div>
     }
 
-    @* ===== مرحله ۱: اعتبارسنجی (کامپوننت قابل‌استفاده مجدد) ===== *@
+    @* ===== مرحله ۱: انتخاب طرح (گروه کالا مشخص) ===== *@
     @if (CurrentStep == 1)
     {
-        <PersonCreditCheck NationalId="@CreditNationalId"
-                           BirthDate="@CreditBirthDate"
-                           Mobile="@(string.IsNullOrEmpty(Auth.Mobile) ? (CreditMobile ?? "") : Auth.Mobile)"
-                           PaymentGatewayUrl="/gateway/pay"
-                           Inquiries="@BuildInquiryParams()"
-                           ReturnUrl="@CreditReturnUrl"
-                           OnCompleted="OnCreditCompleted" />
-    }
-    @* ===== مرحله ۲: انتخاب طرح ===== *@
-    else if (CurrentStep == 2)
-    {
         <h6 class="mb-3">انتخاب طرح تسهیلات</h6>
+        @if (string.IsNullOrWhiteSpace(CategoryCode) && CategoryId is null && !IsFromCart)
+        {
+            <div class="mb-3">
+                <label class="form-label small">ابتدا گروه کالا را انتخاب کنید</label>
+                <div class="d-flex flex-wrap gap-2">
+                    @foreach (var cat in CategoryFilterOptions)
+                    {
+                        <button type="button" class="btn btn-sm @(CategoryCode == cat.Code ? "btn-danger" : "btn-outline-secondary")"
+                                @onclick="() => SelectCategoryFilter(cat.Code, cat.Title)">
+                            @cat.Title
+                        </button>
+                    }
+                </div>
+            </div>
+        }
+        @if (!string.IsNullOrWhiteSpace(ApproxGoodsAmountText) || (SelectedPlanId is not null))
+        {
+            <div class="alert alert-light border small mb-3">
+                <div class="fw-semibold mb-1">مبلغ حدودی کالا (ریال) — برای طرح‌های درصدی</div>
+                <input class="form-control form-control-sm" dir="ltr" style="max-width:220px"
+                       @bind="ApproxGoodsAmountText" placeholder="مثلاً 500000000" />
+                <div class="text-muted mt-1">تا ثبت و تأیید کالا توسط کارشناس، اقساط حدودی محاسبه می‌شوند.</div>
+            </div>
+        }
         <div class="row g-3">
-            @if (Plans is not null)
+            @if (Plans is not null && Plans.Count > 0)
             {
                 @foreach (var plan in Plans)
                 {
@@ -142,64 +154,36 @@ else
                                 · اقساط: @plan.MinInstallments–@plan.MaxInstallments
                             </div>
                             <div class="small">@plan.PaymentMethod</div>
-                            @{
-                                var def = FilteredPlanDefs.FirstOrDefault(d => d.Id == plan.Id);
-                            }
-                            @if (def is not null)
-                            {
-                                <div class="small text-secondary mt-1">
-                                    @if (!string.IsNullOrEmpty(def.MinCreditScore))
-                                    {
-                                        <span class="badge bg-light text-dark border">حداقل رتبه @def.MinCreditScore</span>
-                                    }
-                                    @if (def.Collaterals.Count > 0)
-                                    {
-                                        <span class="badge bg-light text-dark border">@def.Collaterals.Sum(c => c.MinCount) قلم تضمین</span>
-                                    }
-                                    @if (def.Documents.Count > 0)
-                                    {
-                                        <span class="badge bg-light text-dark border">@def.Documents.Count مدرک</span>
-                                    }
-                                </div>
-                            }
                         </button>
                     </div>
                 }
             }
+            else if (!string.IsNullOrWhiteSpace(CategoryCode) || IsFromCart)
+            {
+                <div class="col-12 text-muted">طرحی برای این گروه کالا یافت نشد.</div>
+            }
         </div>
-        @if (RejectedPlans.Count > 0)
-        {
-            <div class="mt-4">
-                <h6 class="text-muted">طرح‌هایی که با شرایط شما منطبق نشدند</h6>
-                <div class="table-responsive">
-                    <table class="table table-sm table-bordered bg-white">
-                        <thead class="table-light">
-                            <tr>
-                                <th>عنوان طرح</th>
-                                <th>قواعد اصلی</th>
-                                <th>دلیل عدم انطباق</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var r in RejectedPlans)
-                            {
-                                <tr>
-                                    <td>@r.PlanTitle <small class="text-muted">(@r.PlanCode)</small></td>
-                                    <td class="small">@r.RulesSummary</td>
-                                    <td class="small text-danger">@r.RejectReasons</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        }
         <div class="sticky-actions">
-            <button class="btn btn-outline-secondary" @onclick="BackToCredit">قبلی</button>
+            <span></span>
             <div>
                 <button class="btn btn-outline-secondary me-1" @onclick="SaveDraft">ذخیره</button>
-                <button class="btn btn-danger" disabled="@(SelectedPlanId is null)" @onclick="GoToCollaterals">ادامه</button>
+                <button class="btn btn-danger" disabled="@(SelectedPlanId is null)" @onclick="GoToCreditFromPlan">ادامه به اعتبارسنجی</button>
             </div>
+        </div>
+    }
+    @* ===== مرحله ۲: اعتبارسنجی بسته طرح ===== *@
+    else if (CurrentStep == 2)
+    {
+        <PersonCreditCheck NationalId="@CreditNationalId"
+                           BirthDate="@CreditBirthDate"
+                           Mobile="@(string.IsNullOrEmpty(Auth.Mobile) ? (CreditMobile ?? "") : Auth.Mobile)"
+                           PaymentGatewayUrl="/gateway/pay"
+                           Inquiries="@BuildInquiryParams()"
+                           ReturnUrl="@CreditReturnUrl"
+                           OnCompleted="OnCreditCompleted" />
+        <div class="sticky-actions mt-3">
+            <button class="btn btn-outline-secondary" @onclick="BackToPlan">بازگشت به انتخاب طرح</button>
+            <span class="small text-muted">در صورت قرمز بودن هر استعلام باید طرح دیگری انتخاب شود.</span>
         </div>
     }
     @* ===== مرحله ۳: تضامین ===== *@
@@ -368,6 +352,16 @@ else
     [SupplyParameterFromQuery(Name = "categoryCode")] public string? CategoryCode { get; set; }
     private bool IsFromCart;
     private string? CategoryTitle;
+    private string ApproxGoodsAmountText = "";
+    private static readonly (string Code, string Title)[] CategoryFilterOptions =
+    {
+        ("HOME", "لوازم خانگی"),
+        ("CAR-DOM", "خودرو سواری"),
+        ("CAR-WORK", "خودرو کار"),
+        ("DIGITAL", "لوازم دیجیتال"),
+        ("OFFICE", "تجهیزات اداری"),
+        ("GOLD", "طلا و جواهر"),
+    };
 
     /// <summary>سبد ورودی ویزارد (از CartService در زمان ورود ساخته می‌شود).</summary>
     private WizardCart InputCart { get; set; } = new();
@@ -416,22 +410,11 @@ else
         if (IsFromCart)
         {
             InputCart = WizardCart.FromCartService(Cart);
-            if (InputCart.IsEmpty)
-            {
-                _blocking = true;
-                _blockMessage = "سبد خرید خالی است. ابتدا کالا اضافه کنید.";
-                return;
-            }
+            // سبد خالی مانع ورود نیست؛ در گام طرح می‌توان گروه کالا را فیلتر کرد
         }
         else
         {
-            // مسیر گروه کالا / ورود مستقیم — سبد را به ویزارد منتقل نکن
             InputCart = new WizardCart();
-            if (string.IsNullOrWhiteSpace(CategoryCode) && CategoryId is null)
-            {
-                // اگر نه سبد و نه گروه کالا: اجازه با سبد خالی برای طرح عمومی
-                CategoryCode = null;
-            }
             CategoryTitle = ResolveCategoryTitle(CategoryCode);
         }
 
@@ -466,11 +449,11 @@ else
             }
         }
 
-        // شروع از اعتبارسنجی — پیام تناقض‌آمیز نمایش داده نمی‌شود؛
-        // کامپوننت PersonCreditCheck خودش بر اساس سابقه فاز درست را نشان می‌دهد.
+        // شروع از انتخاب طرح (گام ۱)؛ اعتبارسنجی پس از انتخاب طرح
         CurrentStep = 1;
         CreditPhase = 3;
         Message = null;
+        await LoadPlansForCategoryAsync();
     }
 
     private async Task RestoreProgressAsync(Guid rid)
@@ -506,11 +489,63 @@ else
         MsgOk = false;
     }
 
+    private void BackToPlan()
+    {
+        Message = null;
+        CurrentStep = 1;
+    }
+
     private void BackToCredit()
     {
         CreditHistory.ApplyDemoProfile(Auth.Mobile);
-        CurrentStep = 1;
+        CurrentStep = 2;
         CreditPhase = 3;
+    }
+
+    private async Task GoToCreditFromPlan()
+    {
+        if (SelectedPlanId is null)
+        {
+            Message = "لطفاً یک طرح انتخاب کنید.";
+            MsgOk = false;
+            return;
+        }
+        Message = null;
+        CurrentStep = 2;
+        CreditPhase = 3;
+        await Task.CompletedTask;
+    }
+
+    private async Task SelectCategoryFilter(string code, string title)
+    {
+        CategoryCode = code;
+        CategoryTitle = title;
+        await LoadPlansForCategoryAsync();
+    }
+
+    private async Task LoadPlansForCategoryAsync()
+    {
+        var cats = InputCart.Items.Select(i => i.CategoryCode ?? "").Where(c => c.Length > 0).ToList();
+        if (cats.Count == 0 && !string.IsNullOrWhiteSpace(CategoryCode))
+            cats = new List<string> { CategoryCode! };
+        var cartRial = IsFromCart ? InputCart.TotalFinalToman * 10 : ParseApproxGoodsRial();
+        var (accepted, rejected) = PlanCatalog.FilterWithReasons(cats, null, cartRial);
+        // در گام انتخاب طرح هنوز استعلام نداریم؛ فقط فیلتر گروه کالا
+        FilteredPlanDefs = accepted.Count > 0 ? accepted : PlanCatalog.All.Where(p =>
+            cats.Count == 0 || p.AllowedCategoryCodes.Count == 0 ||
+            p.AllowedCategoryCodes.Any(c => cats.Contains(c, StringComparer.OrdinalIgnoreCase))).ToList();
+        RejectedPlans = rejected;
+        Plans = FilteredPlanDefs.Select(p => p.ToDto()).ToList();
+        if (Plans.Count == 0)
+            Plans = await Api.GetPlansAsync() ?? WizardDefaults.DemoPlansForCategories(cats);
+        await Task.CompletedTask;
+    }
+
+    private long? ParseApproxGoodsRial()
+    {
+        if (string.IsNullOrWhiteSpace(ApproxGoodsAmountText)) return null;
+        var digits = new string(ApproxGoodsAmountText.Where(char.IsDigit).ToArray());
+        return long.TryParse(digits, out var v) ? v : null;
     }
 
     private async Task LoadPlansAndGo()
@@ -796,19 +831,23 @@ else
 
     private async Task OnCreditCompleted(PersonCreditCheckResult result)
     {
+        // فقط وقتی همه استعلام‌های بسته سبز باشند اجازه مرحله بعد (تضامین)
         if (result.AllSucceeded)
         {
             CreditHistory.MarkAllValid();
             Message = null;
+            MsgOk = true;
             LastCreditSnapshot = BuildCreditSnapshotFromHistory();
             LastCreditSnapshot.InquiriesCompleted = true;
-            await LoadPlansAndGo();
+            CurrentStep = 3; // تضامین
+            InitCollaterals();
         }
         else
         {
-            Message = "اعتبارسنجی کامل نشد.";
+            Message = "برخی استعلام‌ها خارج از محدوده یا ناموفق‌اند. لطفاً به انتخاب طرح بازگردید و طرح دیگری برگزینید.";
             MsgOk = false;
         }
+        await Task.CompletedTask;
     }
 
 

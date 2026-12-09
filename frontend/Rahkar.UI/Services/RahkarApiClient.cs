@@ -74,7 +74,19 @@ public class RahkarApiClient
     public Task<List<PaymentRowDto>?> GetRequestPaymentsAsync(Guid requestId)
         => _http.GetFromJsonAsync<List<PaymentRowDto>>($"/api/requests/{requestId}/payments", JsonOpts);
 
-public Task<List<RequestDto>?> GetCustomerRequestsAsync(Guid customerId)
+    public Task<List<CustomerMessageDto>?> GetMessagesAsync(Guid personId)
+        => _http.GetFromJsonAsync<List<CustomerMessageDto>>($"/api/persons/{personId}/messages", JsonOpts);
+
+    public Task<List<ContractDocDto>?> GetRequestContractsAsync(Guid requestId)
+        => _http.GetFromJsonAsync<List<ContractDocDto>>($"/api/requests/{requestId}/contracts", JsonOpts);
+
+    public async Task<bool> PutJsonAsync(string url, object body)
+    {
+        var res = await _http.PutAsJsonAsync(url.StartsWith("/") ? url : "/" + url, body, JsonOpts);
+        return res.IsSuccessStatusCode;
+    }
+
+    public Task<List<RequestDto>?> GetCustomerRequestsAsync(Guid customerId)
         => _http.GetFromJsonAsync<List<RequestDto>>($"/api/requests/customer/{customerId}", JsonOpts);
 
     public async Task<RequestDto?> GetRequestAsync(Guid id)
@@ -253,3 +265,12 @@ public record InstallmentRowDto(
 public record PaymentRowDto(
     Guid Id, decimal Amount, string? Status, string? TrackingCode,
     DateTime? PaidAt, string? Description);
+
+public record CustomerMessageDto(
+    Guid Id, Guid? RequestId, string? MessageType, string? Title, string? Body,
+    bool IsRead, DateTime? ReadAt, string? ActionUrl, DateTime CreatedAt);
+
+public record ContractDocDto(
+    Guid Id, string? Title, string? FileUrl, string? ContentType, long FileSizeBytes,
+    bool IsElectronicallySigned, string? SignatureProvider, string? SignatureTrackingCode,
+    DateTime? SignedAtUtc, string? SignerFullName, string? SignerNationalId);

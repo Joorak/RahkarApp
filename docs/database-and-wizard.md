@@ -444,3 +444,9 @@ Draft → Submitted → CreditChecking → … → UnderReview
 | `backend/src/Rahkar.Domain/Enums/` | `RequestStatus`, `EligibilityEnums`, … |
 | `backend/src/Rahkar.Infrastructure/Persistence/ApplicationDbContext.cs` | DbSetها و نگاشت |
 | `frontend-blazor/Rahkar.UI/` یا `frontend/` | ویزارد و کاتالوگ طرح UI |
+
+---
+
+## پیوست مرتبط
+
+- [روایت کامل ویزارد با کوئری و جداول قبل/بعد](wizard-process-walkthrough.md)

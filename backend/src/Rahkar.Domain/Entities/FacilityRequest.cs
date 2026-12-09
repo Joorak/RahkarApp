@@ -8,9 +8,6 @@ namespace Rahkar.Domain.Entities;
 /// </summary>
 public class FacilityRequest : BaseEntity
 {
-    /// <summary>
-    /// شماره درخواست (مثل 14031214-003)
-    /// </summary>
     public string RequestNumber { get; set; } = string.Empty;
 
     public Guid CustomerId { get; set; }
@@ -19,27 +16,36 @@ public class FacilityRequest : BaseEntity
 
     public RequestStatus Status { get; set; } = RequestStatus.Draft;
 
-    public decimal? RequestedAmount { get; set; }             // مبلغ درخواستی (ریال)
+    /// <summary>آخرین گام تکمیل‌شده ویزارد (برای ادامه): Plan / Inquiry / Collateral / Document / Submit</summary>
+    public string? WizardStep { get; set; }
+
+    public decimal? RequestedAmount { get; set; }
     public decimal? ApprovedAmount { get; set; }
     public int? InstallmentCount { get; set; }
     public decimal? InterestRate { get; set; }
+
+    /// <summary>
+    /// مبلغ کالا/فاکتور مبنا (ریال).
+    /// اگر از سبد آمده قطعی است؛ اگر حدودی وارد شده تا تأیید کارشناس Approximate=true می‌ماند.
+    /// </summary>
+    public long? GoodsAmountRial { get; set; }
+    /// <summary>مبلغ کالا هنوز حدودی است و منتظر ثبت/تأیید کارشناس</summary>
+    public bool GoodsAmountIsApproximate { get; set; }
 
     public DateTime? SubmittedAt { get; set; }
     public DateTime? ApprovedAt { get; set; }
     public DateTime? ContractedAt { get; set; }
 
-    /// <summary>مهلت پایان بررسی انسانی (UTC)</summary>
     public DateTime? HumanReviewDeadlineAt { get; set; }
-    /// <summary>جمع سبد خرید در زمان ثبت (ریال)</summary>
     public long? CartTotalRial { get; set; }
-    /// <summary>مبلغ تسهیلات مصوب/درخواستی (ریال)</summary>
     public long? FacilityAmountRial { get; set; }
-    /// <summary>باقیمانده قابل پرداخت توسط مشتری (ریال) = سبد − تسهیلات</summary>
     public long? RemainingPayableRial { get; set; }
+
+    /// <summary>آیا جدول اقساط بر اساس مبلغ حدودی ساخته شده</summary>
+    public bool InstallmentsAreApproximate { get; set; }
 
     public string? Notes { get; set; }
 
-    // Navigation
     public virtual Person? Customer { get; set; }
     public virtual FacilityPlan? SelectedPlan { get; set; }
     public virtual ProductCategory? ProductCategory { get; set; }
@@ -48,57 +54,51 @@ public class FacilityRequest : BaseEntity
     public virtual ICollection<RequestCollateral> Collaterals { get; set; } = new List<RequestCollateral>();
     public virtual ICollection<RequestStatusLog> StatusLogs { get; set; } = new List<RequestStatusLog>();
     public virtual ICollection<PersonInquiry> Inquiries { get; set; } = new List<PersonInquiry>();
+    public virtual ICollection<Installment> Installments { get; set; } = new List<Installment>();
 }
 
-/// <summary>
-/// اقلام درخواست (کالاها)
-/// </summary>
 public class RequestItem : BaseEntity
 {
     public Guid RequestId { get; set; }
-    public Guid? SupplierId { get; set; }                     // تامین کننده
+    public Guid? SupplierId { get; set; }
+    public Guid? ProductId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
-    public decimal UnitPrice { get; set; }                    // ریال
+    public decimal UnitPrice { get; set; }
     public int Quantity { get; set; } = 1;
     public decimal TotalPrice => UnitPrice * Quantity;
+    /// <summary>آیتم هنوز حدودی / منتظر تأیید کارشناس</summary>
+    public bool IsApproximate { get; set; }
 
     public virtual FacilityRequest? Request { get; set; }
     public virtual Person? Supplier { get; set; }
 }
 
-/// <summary>
-/// ضامن‌های درخواست
-/// </summary>
 public class RequestGuarantor : BaseEntity
 {
     public Guid RequestId { get; set; }
     public Guid GuarantorId { get; set; }
-    public string Status { get; set; } = "Pending";           // Pending, Approved, Rejected
+    public string Status { get; set; } = "Pending";
     public string? Notes { get; set; }
 
     public virtual FacilityRequest? Request { get; set; }
     public virtual Person? Guarantor { get; set; }
 }
 
-/// <summary>
-/// وثایق / تضامین درخواست
-/// </summary>
 public class RequestCollateral : BaseEntity
 {
     public Guid RequestId { get; set; }
-    public string CollateralType { get; set; } = string.Empty; // ملک، چک صیادی، سند رهنی و ...
+    public string CollateralType { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
+    public string? GroupCode { get; set; }
+    public int Weight { get; set; } = 1;
     public decimal? EstimatedValue { get; set; }
-    public string? DetailsJson { get; set; }                  // جزئیات اضافی
+    public string? DetailsJson { get; set; }
     public string Status { get; set; } = "Pending";
 
     public virtual FacilityRequest? Request { get; set; }
 }
 
-/// <summary>
-/// لاگ وضعیت درخواست
-/// </summary>
 public class RequestStatusLog : BaseEntity
 {
     public Guid RequestId { get; set; }
