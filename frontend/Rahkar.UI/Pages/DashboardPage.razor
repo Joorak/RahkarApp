@@ -76,7 +76,7 @@
                             {
                                 <tr>
                                     <td>@r.RequestNumber</td>
-                                    <td>@r.CreatedAt.ToLocalTime().ToString("yyyy/MM/dd")</td>
+                                    <td>@JalaliDate.Format(r.CreatedAt)</td>
                                     <td><span class="badge @StatusClass(r.Status)">@StatusFa(r.Status)</span></td>
                                     <td>@(r.RequestedAmount?.ToString("N0") ?? "—")</td>
                                     <td class="ops">
@@ -95,7 +95,7 @@
                                         {
                                             <a class="btn btn-sm btn-danger"
                                                href="@($"checkout/remaining?requestId={r.Id}&amount={r.RemainingPayableRial ?? 0}")">ادامه خرید</a>
-                                            <a class="btn btn-sm btn-outline-primary" href="@($"installments?requestId={r.Id}")">جدول اقساط</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="@($"installments?requestId={r.Id}&returnUrl=dashboard?tab=requests")">جدول اقساط</a>
                                             <a class="btn btn-sm btn-outline-secondary" href="@($"contract/print/{r.Id}")">چاپ قرارداد</a>
                                         }
                                         else if (r.Status == "UnderReview")
@@ -109,7 +109,7 @@
                                         }
                                         else if (r.Status is "Active" or "Contracted" or "Settled")
                                         {
-                                            <a class="btn btn-sm btn-outline-primary" href="@($"installments?requestId={r.Id}")">جدول اقساط</a>
+                                            <a class="btn btn-sm btn-outline-primary" href="@($"installments?requestId={r.Id}&returnUrl=dashboard?tab=requests")">جدول اقساط</a>
                                             <a class="btn btn-sm btn-outline-secondary" href="payments">پرداخت‌های قرارداد</a>
                                             <a class="btn btn-sm btn-outline-danger" href="@($"contract/print/{r.Id}")">چاپ قرارداد</a>
                                         }
@@ -144,7 +144,7 @@
                         <div class="list-group-item @(m.IsRead ? "" : "list-group-item-warning")">
                             <div class="fw-semibold">@m.Title</div>
                             <div class="small text-muted">@m.Body</div>
-                            <div class="small text-secondary">@m.CreatedAt.ToLocalTime().ToString("yyyy/MM/dd HH:mm") · @(m.MessageType)</div>
+                            <div class="small text-secondary">@JalaliDate.Format(m.CreatedAt, true) · @(m.MessageType)</div>
                             @if (!string.IsNullOrEmpty(m.ActionUrl))
                             {
                                 <a class="btn btn-sm btn-outline-danger mt-1" href="@m.ActionUrl.TrimStart('/')">مشاهده</a>
@@ -183,7 +183,7 @@
                             {
                                 <tr class="@(SelectedContractId == c.Id ? "table-active" : "")" style="cursor:pointer" @onclick="() => SelectContract(c.Id)">
                                     <td dir="ltr">@c.RequestNumber</td>
-                                    <td>@(c.ContractDate?.ToLocalTime().ToString("yyyy/MM/dd") ?? "—")</td>
+                                    <td>@JalaliDate.Format(c.ContractDate)</td>
                                     <td><span class="badge @StatusClass(c.Status)">@StatusFa(c.Status)</span></td>
                                     <td>@((c.FacilityAmountRial ?? (long?)(c.ApprovedAmount ?? c.RequestedAmount) ?? 0).ToString("N0"))</td>
                                     <td>
@@ -229,7 +229,7 @@
                                             {
                                                 <tr class="@InstallmentRowClass(i)">
                                                     <td>@i.InstallmentNumber</td>
-                                                    <td>@i.DueDate.ToString("yyyy/MM/dd")</td>
+                                                    <td>@JalaliDate.Format(i.DueDate)</td>
                                                     <td>@i.TotalAmount.ToString("N0")</td>
                                                     <td>@i.PaidAmount.ToString("N0")</td>
                                                     <td>@InstallmentStatusFa(i)</td>
@@ -270,7 +270,7 @@
                                             @foreach (var pay in Payments)
                                             {
                                                 <tr>
-                                                    <td>@(pay.PaidAt?.ToLocalTime().ToString("yyyy/MM/dd HH:mm") ?? "—")</td>
+                                                    <td>@JalaliDate.Format(pay.PaidAt, true)</td>
                                                     <td>@pay.Amount.ToString("N0")</td>
                                                     <td dir="ltr">@(pay.TrackingCode ?? "—")</td>
                                                 </tr>
@@ -311,8 +311,16 @@
                         <input class="form-control" @bind="_nationalId" disabled="@_identityLocked" dir="ltr" maxlength="10" />
                     </div>
                     <div class="col-12 col-md-6">
-                        <label class="form-label">تاریخ تولد</label>
-                        <input class="form-control" type="date" @bind="_birthDate" disabled="@_identityLocked" dir="ltr" />
+                        <label class="form-label">تاریخ تولد (شمسی)</label>
+                        <InputPersianDatePicker @bind-ValueAsDateOnly="_birthDate"
+                                                Placeholder="انتخاب تاریخ تولد"
+                                                CalendarType="Blazor.PersianDatePicker.Calendar.SingleModeJalali"
+                                                InputDigitType="DigitType.Persian"
+                                                PickerDigitType="DigitType.Persian"
+                                                DateFormat="DateFormat.yyyy_slash_MM_slash_dd"
+                                                MinDateSetOnToday="false"
+                                                Disabled="@_identityLocked"
+                                                CssClass="form-control" />
                     </div>
                     <div class="col-12 col-md-6">
                         <label class="form-label">موبایل</label>

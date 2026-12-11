@@ -40,10 +40,22 @@
                        @oninput="e => _nationalId = Digits(e, 10)" />
             </div>
             <div class="col-12 col-md-4">
-                <label class="form-label">تاریخ تولد</label>
-                <input class="form-control" dir="ltr" placeholder="1370/01/01"
-                       value="@_birthDate" disabled="@_birthLocked"
-                       @oninput="OnBirthInput" />
+                <label class="form-label">تاریخ تولد (شمسی)</label>
+                @if (_birthLocked)
+                {
+                    <input class="form-control" dir="ltr" value="@_birthDate" disabled />
+                }
+                else
+                {
+                    <InputPersianDatePicker @bind-Value="_birthDate"
+                                            Placeholder="مثال: 1370/01/01"
+                                            CalendarType="Blazor.PersianDatePicker.Calendar.SingleModeJalali"
+                                            InputDigitType="DigitType.Persian"
+                                            PickerDigitType="DigitType.Persian"
+                                            DateFormat="DateFormat.yyyy_slash_MM_slash_dd"
+                                            MinDateSetOnToday="false"
+                                            CssClass="form-control" />
+                }
             </div>
             <div class="col-12 col-md-4">
                 <label class="form-label">شماره موبایل <span class="text-danger">*</span></label>

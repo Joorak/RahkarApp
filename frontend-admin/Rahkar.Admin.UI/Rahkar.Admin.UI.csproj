@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <SupportedPlatform Include="browser" />
+    <PackageReference Include="Blazor.PersianDatePicker" Version="3.7.2" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BootstrapBlazor" Version="11.0.0" />

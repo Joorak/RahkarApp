@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <SupportedPlatform Include="browser" />
+    <PackageReference Include="Blazor.PersianDatePicker" Version="3.7.2" />
   </ItemGroup>
 
   <ItemGroup>

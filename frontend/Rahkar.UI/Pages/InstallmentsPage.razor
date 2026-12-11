@@ -4,104 +4,350 @@
 @inject AuthState Auth
 @inject NavigationManager Nav
 
-<h5 class="mb-3">جدول اقساط</h5>
-
-<div class="wf-card p-3 mb-3">
-    <div class="row g-2 align-items-end">
-        <div class="col-6 col-md-3">
-            <label class="form-label">مبلغ (ریال)</label>
-            <input class="form-control" type="number" @bind="Principal" dir="ltr" />
-        </div>
-        <div class="col-6 col-md-2">
-            <label class="form-label">نرخ اسمی %</label>
-            <input class="form-control" type="number" step="0.1" @bind="Rate" dir="ltr" />
-        </div>
-        <div class="col-6 col-md-2">
-            <label class="form-label">تعداد اقساط</label>
-            <input class="form-control" type="number" @bind="Count" dir="ltr" />
-        </div>
-        <div class="col-6 col-md-2">
-            <label class="form-label">نرخ واقعی %</label>
-            <input class="form-control" type="number" step="0.1" @bind="RealRate" dir="ltr" />
-        </div>
-        <div class="col-12 col-md-3">
-            <button class="btn btn-danger w-100" disabled="@Busy" @onclick="Calculate">محاسبه</button>
-        </div>
-    </div>
-    @if (FeeAmount > 0)
-    {
-        <div class="alert alert-info small mt-3 mb-0">
-            کارمزد تقریبی (مابه‌التفاوت نرخ): <strong>@FeeAmount.ToString("N0")</strong> ریال
-        </div>
-    }
+<div class="d-flex align-items-center gap-2 mb-3">
+    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="GoBack" title="بازگشت به لیست درخواست‌ها">
+        <i class="fa-solid fa-arrow-right"></i> بازگشت
+    </button>
+    <h5 class="mb-0">جدول اقساط</h5>
 </div>
 
-@if (!string.IsNullOrEmpty(Error)) { <div class="alert alert-danger">@Error</div> }
-
-@if (Rows is { Count: > 0 })
+@if (Loading)
 {
-    <div class="table-responsive wf-card">
-        <table class="table table-bordered table-sm mb-0 text-center">
-            <thead class="table-secondary">
-                <tr>
-                    <th>شماره قسط</th><th>تاریخ قسط</th><th>مبلغ قسط</th>
-                    <th>فرع قسط</th><th>اصل قسط</th><th>مانده از اصل</th><th>مانده از فرع</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var r in Rows)
-                {
-                    <tr>
-                        <td>@r.Number</td>
-                        <td>@r.DueDate.ToString("yyyy/MM/dd")</td>
-                        <td>@r.Payment.ToString("N0")</td>
-                        <td>@r.Interest.ToString("N0")</td>
-                        <td>@r.Principal.ToString("N0")</td>
-                        <td>@r.RemainingPrincipal.ToString("N0")</td>
-                        <td>@r.RemainingInterest.ToString("N0")</td>
-                    </tr>
-                }
-            </tbody>
-        </table>
+    <div class="text-muted">در حال بارگذاری…</div>
+}
+else if (!string.IsNullOrEmpty(Error))
+{
+    <div class="alert alert-warning">@Error</div>
+}
+else if (RequestId is null)
+{
+    <p class="text-muted small mb-2">یک قرارداد را برای مشاهده اقساط انتخاب کنید:</p>
+    @if (Contracts is null || Contracts.Count == 0)
+    {
+        <div class="alert alert-light border">قرارداد یا درخواستی با جدول اقساط یافت نشد.</div>
+    }
+    else
+    {
+        <div class="list-group mb-3">
+            @foreach (var c in Contracts)
+            {
+                <button type="button" class="list-group-item list-group-item-action d-flex justify-content-between"
+                        @onclick="() => SelectContract(c.Id)">
+                    <span>
+                        <strong dir="ltr">@(c.RequestNumber ?? c.Id.ToString()[..8])</strong>
+                        <span class="badge @StatusClass(c.Status) ms-1">@StatusFa(c.Status)</span>
+                    </span>
+                    <span class="small text-muted">@(c.FacilityAmountRial?.ToString("N0") ?? c.RequestedAmount?.ToString("N0") ?? "—") ریال</span>
+                </button>
+            }
+        </div>
+    }
+}
+else
+{
+    <div class="row g-2 mb-3">
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card">
+                <div class="sum-label">شماره درخواست</div>
+                <div class="sum-value" dir="ltr">@(RequestNumber ?? RequestId.ToString())</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card">
+                <div class="sum-label">مبلغ تسهیلات</div>
+                <div class="sum-value" dir="ltr">@FacilityAmount.ToString("N0") <span class="sum-unit">ریال</span></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card">
+                <div class="sum-label">جمع اصل</div>
+                <div class="sum-value" dir="ltr">@TotalPrincipal.ToString("N0") <span class="sum-unit">ریال</span></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card">
+                <div class="sum-label">جمع فرع (سود)</div>
+                <div class="sum-value" dir="ltr">@TotalInterest.ToString("N0") <span class="sum-unit">ریال</span></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card">
+                <div class="sum-label">تعداد اقساط</div>
+                <div class="sum-value" dir="ltr">@InstallmentCount</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card">
+                <div class="sum-label">نرخ تسهیلات</div>
+                <div class="sum-value" dir="ltr">@InterestRate.ToString("0.##") <span class="sum-unit">٪</span></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card">
+                <div class="sum-label">پرداخت‌شده تاکنون</div>
+                <div class="sum-value text-success" dir="ltr">@PaidToDate.ToString("N0") <span class="sum-unit">ریال</span></div>
+            </div>
+        </div>
+        <div class="col-6 col-md-4 col-lg-3">
+            <div class="sum-card sum-card-highlight">
+                <div class="sum-label">مبلغ تسویه امروز</div>
+                <div class="sum-value text-danger" dir="ltr">@SettlementToday.ToString("N0") <span class="sum-unit">ریال</span></div>
+                <div class="sum-hint">اقساط پرداخت‌نشده + جرایم − سود اقساط آتی</div>
+            </div>
+        </div>
     </div>
+
+    @if (Rows is null || Rows.Count == 0)
+    {
+        <div class="alert alert-light border">برای این درخواست هنوز قسطی در پایگاه داده ثبت نشده است.</div>
+    }
+    else
+    {
+        <div class="table-responsive wf-card">
+            <table class="table table-bordered table-sm mb-0 text-center align-middle">
+                <thead class="table-secondary">
+                    <tr>
+                        <th>شماره</th>
+                        <th>سررسید</th>
+                        <th>مبلغ قسط</th>
+                        <th>اصل</th>
+                        <th>سود</th>
+                        <th>پرداخت‌شده</th>
+                        <th>جریمه</th>
+                        <th>وضعیت</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var r in Rows)
+                    {
+                        <tr class="@RowClass(r)">
+                            <td>@r.InstallmentNumber</td>
+                            <td dir="ltr">@JalaliDate.Format(r.DueDate)</td>
+                            <td dir="ltr">@r.TotalAmount.ToString("N0")</td>
+                            <td dir="ltr">@r.PrincipalAmount.ToString("N0")</td>
+                            <td dir="ltr">@r.InterestAmount.ToString("N0")</td>
+                            <td dir="ltr">@r.PaidAmount.ToString("N0")</td>
+                            <td dir="ltr">@r.PenaltyAmount.ToString("N0")</td>
+                            <td><span class="badge @BadgeClass(r)">@StatusLabel(r)</span></td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot class="table-light">
+                    <tr>
+                        <th colspan="2">جمع</th>
+                        <th dir="ltr">@Rows.Sum(x => x.TotalAmount).ToString("N0")</th>
+                        <th dir="ltr">@TotalPrincipal.ToString("N0")</th>
+                        <th dir="ltr">@TotalInterest.ToString("N0")</th>
+                        <th dir="ltr">@PaidToDate.ToString("N0")</th>
+                        <th dir="ltr">@Rows.Sum(x => x.PenaltyAmount).ToString("N0")</th>
+                        <th></th>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        <div class="small text-muted mt-2">
+            <span class="badge bg-success">پرداخت‌شده</span>
+            <span class="badge bg-danger">سررسید گذشته / معوق</span>
+            <span class="badge bg-secondary">آتی</span>
+        </div>
+    }
 }
 
-@code {
-    private decimal Principal = 1_000_000_000, Rate = 23, RealRate = 18;
-    private int Count = 12;
-    private bool Busy;
-    private string? Error;
-    private decimal FeeAmount;
-    private List<InstallmentCalculator.Row>? Rows;
-
-    protected override void OnInitialized()
-    {
-        if (!Auth.IsAuthenticated) Nav.NavigateTo("login");
+<style>
+    .sum-card {
+        background: #fff;
+        border: 1px solid #e5e7eb;
+        border-radius: 12px;
+        padding: .75rem .9rem;
+        height: 100%;
     }
+    .sum-card-highlight {
+        border-color: #fecdd3;
+        background: #fff1f2;
+    }
+    .sum-label { font-size: .75rem; color: #6b7280; margin-bottom: .25rem; }
+    .sum-value { font-weight: 800; font-size: 1rem; }
+    .sum-unit { font-weight: 500; font-size: .75rem; color: #9ca3af; }
+    .sum-hint { font-size: .7rem; color: #9ca3af; margin-top: .2rem; line-height: 1.4; }
+</style>
 
-    private async Task Calculate()
+@code {
+    [SupplyParameterFromQuery(Name = "requestId")] public Guid? RequestId { get; set; }
+    [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
+
+    bool Loading = true;
+    string? Error;
+    string? RequestNumber;
+    List<InstallmentRowDto>? Rows;
+    List<ContractDto>? Contracts;
+
+    decimal FacilityAmount, TotalPrincipal, TotalInterest, InterestRate, PaidToDate, SettlementToday;
+    int InstallmentCount;
+
+    protected override async Task OnInitializedAsync()
     {
-        Busy = true; Error = null; Rows = null;
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+
         try
         {
-            var apiRows = await Api.CalculatePmtAsync(Principal, Rate, Count);
-            if (apiRows is { Count: > 0 })
+            if (RequestId is Guid rid && rid != Guid.Empty)
             {
-                var totalInt = apiRows.Sum(x => x.Interest);
-                var rem = totalInt;
-                Rows = apiRows.Select(x =>
+                await LoadAll(rid);
+            }
+            else if (Auth.PersonId is Guid pid)
+            {
+                Contracts = await Api.GetContractsAsync(pid) ?? new();
+                if (Contracts.Count == 1)
                 {
-                    rem -= x.Interest;
-                    return new InstallmentCalculator.Row(x.Number, x.DueDate, x.Payment, x.Interest, x.Principal, x.RemainingPrincipal, Math.Max(0, rem));
-                }).ToList();
+                    RequestId = Contracts[0].Id;
+                    await LoadAll(RequestId.Value);
+                }
             }
-            else
-            {
-                Rows = InstallmentCalculator.Build(Principal, Rate, Count);
-            }
-            FeeAmount = InstallmentCalculator.EstimateUpfrontFee(Rows.Sum(r => r.Interest), Rate, RealRate);
         }
-        catch (Exception ex) { Error = ex.Message; }
-        finally { Busy = false; }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+        }
+        finally
+        {
+            Loading = false;
+        }
     }
+
+    private async Task LoadAll(Guid rid)
+    {
+        Rows = await Api.GetRequestInstallmentsAsync(rid) ?? new();
+
+        var req = await Api.GetRequestAsync(rid);
+        if (req is not null)
+        {
+            RequestNumber = req.RequestNumber;
+            FacilityAmount = req.FacilityAmountRial
+                             ?? (decimal?)req.RequestedAmount
+                             ?? Rows.Sum(x => x.PrincipalAmount);
+            InstallmentCount = req.InstallmentCount ?? Rows.Count;
+            InterestRate = req.InterestRate ?? 0;
+        }
+        else if (Auth.PersonId is Guid pid)
+        {
+            var contracts = await Api.GetContractsAsync(pid) ?? new();
+            var c = contracts.FirstOrDefault(x => x.Id == rid);
+            if (c is not null)
+            {
+                RequestNumber = c.RequestNumber;
+                FacilityAmount = c.FacilityAmountRial ?? (decimal?)(c.ApprovedAmount ?? c.RequestedAmount) ?? Rows.Sum(x => x.PrincipalAmount);
+                InstallmentCount = c.InstallmentCount ?? Rows.Count;
+                InterestRate = c.InterestRate ?? 0;
+            }
+        }
+
+        if (FacilityAmount <= 0)
+            FacilityAmount = Rows.Sum(x => x.PrincipalAmount);
+        if (InstallmentCount <= 0)
+            InstallmentCount = Rows.Count;
+
+        ComputeTotals();
+    }
+
+    private void ComputeTotals()
+    {
+        var list = Rows ?? new();
+        TotalPrincipal = list.Sum(x => x.PrincipalAmount);
+        TotalInterest = list.Sum(x => x.InterestAmount);
+        PaidToDate = list.Sum(x => x.PaidAmount);
+
+        var today = DateOnly.FromDateTime(DateTime.Today);
+        decimal unpaidRemain = 0;
+        decimal unpaidPenalties = 0;
+        decimal futureInterest = 0;
+
+        foreach (var i in list)
+        {
+            var fullyPaid = string.Equals(i.Status, "Paid", StringComparison.OrdinalIgnoreCase)
+                            || (i.PaidAmount >= i.TotalAmount && i.TotalAmount > 0);
+            if (fullyPaid) continue;
+
+            unpaidRemain += Math.Max(0, i.TotalAmount - i.PaidAmount);
+            unpaidPenalties += Math.Max(0, i.PenaltyAmount);
+            if (i.DueDate > today)
+                futureInterest += Math.Max(0, i.InterestAmount);
+        }
+
+        SettlementToday = Math.Max(0, unpaidRemain + unpaidPenalties - futureInterest);
+    }
+
+    private async Task SelectContract(Guid id)
+    {
+        Loading = true;
+        Error = null;
+        RequestId = id;
+        try { await LoadAll(id); }
+        catch (Exception ex) { Error = ex.Message; }
+        finally { Loading = false; }
+        var ret = string.IsNullOrWhiteSpace(ReturnUrl) ? "" : $"&returnUrl={Uri.EscapeDataString(ReturnUrl)}";
+        Nav.NavigateTo($"installments?requestId={id}{ret}", replace: true);
+    }
+
+    private void GoBack()
+    {
+        // هرگز به ویزارد (request/...) برنگرد؛ مقصد پیش‌فرض لیست درخواست‌های داشبورد است
+        if (!string.IsNullOrWhiteSpace(ReturnUrl))
+        {
+            var url = Uri.UnescapeDataString(ReturnUrl).TrimStart('/');
+            if (!url.StartsWith("request/", StringComparison.OrdinalIgnoreCase)
+                && !url.Equals("request/new", StringComparison.OrdinalIgnoreCase))
+            {
+                Nav.NavigateTo(url);
+                return;
+            }
+        }
+        Nav.NavigateTo("dashboard?tab=requests");
+    }
+
+    private static string StatusLabel(InstallmentRowDto i)
+    {
+        var paid = string.Equals(i.Status, "Paid", StringComparison.OrdinalIgnoreCase)
+                   || (i.PaidAmount >= i.TotalAmount && i.TotalAmount > 0);
+        if (paid) return "پرداخت‌شده";
+        if (string.Equals(i.Status, "Overdue", StringComparison.OrdinalIgnoreCase)) return "معوق";
+        if (string.Equals(i.Status, "Due", StringComparison.OrdinalIgnoreCase)) return "سررسید";
+        if (i.DueDate < DateOnly.FromDateTime(DateTime.Today)) return "سررسید گذشته";
+        return "آتی";
+    }
+
+    private static string BadgeClass(InstallmentRowDto i)
+    {
+        var label = StatusLabel(i);
+        return label switch
+        {
+            "پرداخت‌شده" => "bg-success",
+            "معوق" or "سررسید گذشته" or "سررسید" => "bg-danger",
+            _ => "bg-secondary"
+        };
+    }
+
+    private static string RowClass(InstallmentRowDto i)
+    {
+        var label = StatusLabel(i);
+        return label switch
+        {
+            "پرداخت‌شده" => "table-success",
+            "معوق" or "سررسید گذشته" or "سررسید" => "table-danger",
+            _ => ""
+        };
+    }
+
+    private static string StatusFa(string? s) => s switch
+    {
+        "Active" or "Contracted" => "جاری",
+        "Settled" => "تسویه",
+        "Approved" => "تأییدشده",
+        _ => s ?? "—"
+    };
+
+    private static string StatusClass(string? s) => s switch
+    {
+        "Active" or "Contracted" or "Settled" or "Approved" => "bg-success",
+        _ => "bg-secondary"
+    };
 }
