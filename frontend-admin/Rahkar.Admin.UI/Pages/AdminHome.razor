@@ -1,25 +1,37 @@
+@page "/admin"
 @page "/"
 @layout AdminLayout
+@inject AdminApiClient Api
 
-<h4 class="mb-3">داشبورد مدیریت</h4>
-<div class="row g-3">
-    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">درخواست‌های باز</div></div></div>
-    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">معوقات</div></div></div>
-    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">پرداخت امروز</div></div></div>
-    <div class="col-6 col-md-3"><div class="stat-card"><div class="stat-n">—</div><div class="stat-l">کالاهای فعال</div></div></div>
-</div>
-<div class="mt-4 p-3 bg-white rounded border">
-    <h6>دسترسی سریع</h6>
-    <div class="d-flex flex-wrap gap-2">
-        <a class="btn btn-sm btn-danger" href="products/new">کالای جدید</a>
-        <a class="btn btn-sm btn-outline-secondary" href="products/import">ورود اکسل</a>
-        <a class="btn btn-sm btn-outline-secondary" href="plans">طرح‌ها</a>
-        <a class="btn btn-sm btn-outline-secondary" href="inquiries">استعلامات</a>
-        <a class="btn btn-sm btn-outline-secondary" href="reports/finance">گزارش مالی</a>
+<div class="admin-page-title">داشبورد مدیریت</div>
+
+@if (_sum is not null)
+{
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3"><div class="admin-kpi"><div class="label">جمع تسهیلات</div><div class="value">@_sum.TotalFacility.ToString("N0")</div></div></div>
+        <div class="col-6 col-md-3"><div class="admin-kpi"><div class="label">معوقات</div><div class="value text-danger">@_sum.OverdueAmount.ToString("N0")</div></div></div>
+        <div class="col-6 col-md-3"><div class="admin-kpi"><div class="label">واریزی موفق</div><div class="value text-success">@_sum.PaidAmount.ToString("N0")</div></div></div>
+        <div class="col-6 col-md-3"><div class="admin-kpi"><div class="label">تعداد اقساط معوق</div><div class="value">@_sum.OverdueCount</div></div></div>
     </div>
+}
+
+<div class="row g-3">
+    <div class="col-md-4"><a class="admin-tile" href="plans"><div class="icon">🎯</div><strong>طرح‌های تسهیلات</strong><div class="desc">نرخ، تضامین، مدارک و پکیج اعتبارسنجی</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="inquiries"><div class="icon">🔎</div><strong>استعلام‌ها</strong><div class="desc">API، هزینه و اعتبار نتیجه</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="packages"><div class="icon">📦</div><strong>پکیج اعتبارسنجی</strong><div class="desc">استعلام‌ها و قواعد خروجی</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="admin-requests"><div class="icon">📋</div><strong>درخواست‌ها</strong><div class="desc">فیلتر، تأیید کارشناس، صدور گزارش</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="admin-contracts"><div class="icon">📝</div><strong>قراردادها</strong><div class="desc">وضعیت قرارداد و اقساط</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="cheques"><div class="icon">🏦</div><strong>مدیریت چک‌ها</strong><div class="desc">وضعیت، ارسال بانک، ورود اکسل</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="sms-templates"><div class="icon">💬</div><strong>الگوی پیامک</strong><div class="desc">متن پویا با پارامتر</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="finance"><div class="icon">📊</div><strong>گزارش‌های مالی</strong><div class="desc">شاخص‌ها، معوقات و واریزی‌ها</div></a></div>
+    <div class="col-md-4"><a class="admin-tile" href="products"><div class="icon">🛒</div><strong>کالاها</strong><div class="desc">فهرست و ثبت کالای جدید</div></a></div>
 </div>
-<style>
-    .stat-card { background:#fff; border:1px solid #e5e7eb; border-radius:12px; padding:1rem; }
-    .stat-n { font-size:1.5rem; font-weight:700; color:#e11d48; }
-    .stat-l { color:#6b7280; font-size:.85rem; }
-</style>
+
+@code {
+    FinanceSummaryDto? _sum;
+    protected override async Task OnInitializedAsync()
+    {
+        try { _sum = await Api.GetFinanceSummaryAsync(); }
+        catch { _sum = null; }
+    }
+}

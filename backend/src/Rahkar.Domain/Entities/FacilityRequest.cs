@@ -94,9 +94,26 @@ public class RequestCollateral : BaseEntity
     public int Weight { get; set; } = 1;
     public decimal? EstimatedValue { get; set; }
     public string? DetailsJson { get; set; }
-    public string Status { get; set; } = "Pending";
+    public string Status { get; set; } = "Pending"; // Pending | Submitted | Verified | Rejected
+
+    /// <summary>شناسه یکتای صیاد (۱۶ رقمی)</summary>
+    public string? SayyadId { get; set; }
+    /// <summary>سریال چک</summary>
+    public string? ChequeSerial { get; set; }
+    public string? ChequeBankCode { get; set; }
+    public DateOnly? ChequeDueDate { get; set; }
+    public long? ChequeAmountRial { get; set; }
+    /// <summary>Registered | Inquired | Accepted | Rejected | Transferred | Bounced</summary>
+    public string? SayyadStatus { get; set; }
+    public DateTime? SayyadInquiredAt { get; set; }
+    public string? SayyadResponseJson { get; set; }
+    /// <summary>برای ضامن: شناسه شخص ضامن</summary>
+    public Guid? GuarantorPersonId { get; set; }
+    /// <summary>آیا استعلام پکیج ضامن پاس شده</summary>
+    public bool GuarantorPackagePassed { get; set; }
 
     public virtual FacilityRequest? Request { get; set; }
+    public virtual Person? GuarantorPerson { get; set; }
 }
 
 public class RequestStatusLog : BaseEntity

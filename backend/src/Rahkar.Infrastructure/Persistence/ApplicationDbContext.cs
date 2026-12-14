@@ -37,6 +37,9 @@ public class ApplicationDbContext : DbContext
     public DbSet<Installment> Installments => Set<Installment>();
     public DbSet<PaymentGateway> PaymentGateways => Set<PaymentGateway>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<ApiCredential> ApiCredentials => Set<ApiCredential>();
+    public DbSet<SmsTemplate> SmsTemplates => Set<SmsTemplate>();
+    public DbSet<ChequeStatusHistory> ChequeStatusHistories => Set<ChequeStatusHistory>();
     public DbSet<CustomerMessage> CustomerMessages => Set<CustomerMessage>();
     public DbSet<ContractDocument> ContractDocuments => Set<ContractDocument>();
     public DbSet<ContractTemplate> ContractTemplates => Set<ContractTemplate>();

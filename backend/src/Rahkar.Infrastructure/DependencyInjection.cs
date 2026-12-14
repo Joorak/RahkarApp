@@ -80,6 +80,7 @@ public static class DependencyInjection
         services.AddScoped<IAdminPlanService, AdminPlanService>();
         services.AddScoped<IAdminCategoryService, AdminCategoryService>();
         services.AddScoped<IAdminInquiryService, AdminInquiryDefService>();
+        services.AddScoped<ISayyadService, SayyadService>();
 
         return services;
     }

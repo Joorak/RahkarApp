@@ -1,0 +1,115 @@
+@page "/cheques"
+@layout AdminLayout
+@inject AdminApiClient Api
+@inject IJSRuntime JS
+
+<h4 class="mb-3">مدیریت چک‌ها</h4>
+<div class="card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+            <label class="small">وضعیت چک</label>
+            <select class="form-select" @bind="_status">
+                <option value="">همه</option>
+                <option value="AtCashDesk">نزد صندوق</option>
+                <option value="AtBank">نزد بانک</option>
+                <option value="Collected">وصول</option>
+                <option value="Bounced">برگشت</option>
+                <option value="Returned">عودت</option>
+                <option value="Legal">حقوقی</option>
+            </select>
+        </div>
+        <div class="col-md-2"><button class="btn btn-danger w-100" @onclick="Load">فیلتر</button></div>
+        <div class="col-md-3"><input class="form-control" placeholder="شبا برای ارسال به بانک" dir="ltr" @bind="_iban" /></div>
+        <div class="col-md-2"><button class="btn btn-outline-primary w-100" @onclick="DispatchBank">اعلامیه بانک</button></div>
+        <div class="col-md-2"><button class="btn btn-outline-success w-100" @onclick="ExportCsv">صدور</button></div>
+    </div>
+    <div class="row g-2 mt-2">
+        <div class="col-md-3">
+            <select class="form-select" @bind="_toStatus">
+                <option value="AtBank">نزد بانک</option>
+                <option value="Collected">وصول</option>
+                <option value="Bounced">برگشت</option>
+                <option value="AtCashDesk">نزد صندوق</option>
+                <option value="Returned">عودت</option>
+                <option value="Legal">حقوقی</option>
+            </select>
+        </div>
+        <div class="col-md-2"><button class="btn btn-warning w-100" @onclick="ChangeStatus">تغییر وضعیت انتخابی</button></div>
+    </div>
+</div>
+@if (!string.IsNullOrEmpty(_msg)) { <div class="alert alert-info py-2">@_msg</div> }
+@if (Rows is null) { <div class="text-muted">...</div> }
+else
+{
+    <div class="card table-responsive">
+        <table class="table table-sm mb-0">
+            <thead>
+                <tr>
+                    <th><input type="checkbox" @onchange="ToggleAll" /></th>
+                    <th>شماره چک</th><th>مشتری</th><th>قرارداد</th><th>مبلغ</th><th>سررسید</th><th>بانک</th><th>وضعیت</th>
+                </tr>
+            </thead>
+            <tbody>
+            @foreach (var c in Rows)
+            {
+                <tr>
+                    <td><input type="checkbox" checked="@_selected.Contains(c.Id)" @onchange="e => Toggle(c.Id, e)" /></td>
+                    <td dir="ltr">@(c.ChequeNumber ?? "—")</td>
+                    <td>@c.CustomerName<br/><span class="small" dir="ltr">@c.CustomerNationalId</span></td>
+                    <td dir="ltr">@c.RequestNumber</td>
+                    <td dir="ltr">@c.Amount.ToString("N0")</td>
+                    <td>@(c.ChequeDueDate?.ToString("yyyy/MM/dd") ?? "—")</td>
+                    <td>@c.ChequeBankName</td>
+                    <td>@ChequeFa(c.ChequeStatus)</td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+    <p class="small text-muted mt-2">اعتبارسنجی انتقال: عودت چک نزد بانک مجاز نیست؛ وصول/برگشت فقط از نزد بانک؛ پس از برگشت می‌تواند نزد صندوق یا حقوقی شود.</p>
+}
+@code {
+    List<ChequeDto>? Rows;
+    HashSet<Guid> _selected = new();
+    string? _status, _toStatus="AtBank", _iban, _msg;
+    protected override async Task OnInitializedAsync() => await Load();
+    async Task Load()
+    {
+        var q = string.IsNullOrWhiteSpace(_status) ? null : "status=" + _status;
+        Rows = await Api.GetChequesAsync(q) ?? new();
+        _selected.Clear();
+    }
+    void Toggle(Guid id, ChangeEventArgs e)
+    {
+        var on = e.Value is bool b && b || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        if (on) _selected.Add(id); else _selected.Remove(id);
+    }
+    void ToggleAll(ChangeEventArgs e)
+    {
+        var on = e.Value is bool b && b || string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase);
+        _selected.Clear();
+        if (on && Rows is not null) foreach (var r in Rows) _selected.Add(r.Id);
+    }
+    async Task ChangeStatus()
+    {
+        var (ok, msg) = await Api.PostAsync("/api/admin/cheques/change-status", new { paymentIds = _selected.ToList(), toStatus = _toStatus, changedBy = "admin" });
+        _msg = ok ? msg : msg; await Load();
+    }
+    async Task DispatchBank()
+    {
+        if (string.IsNullOrWhiteSpace(_iban)) { _msg = "شبا را وارد کنید"; return; }
+        var (ok, msg) = await Api.PostAsync("/api/admin/cheques/bank-dispatch", new { paymentIds = _selected.ToList(), bankAccountIban = _iban, changedBy = "admin" });
+        _msg = msg; await Load();
+    }
+    async Task ExportCsv()
+    {
+        if (Rows is null) return;
+        var sb = new System.Text.StringBuilder("Cheque,Customer,NationalId,Amount,Status\n");
+        foreach (var c in Rows) sb.AppendLine($"{c.ChequeNumber},{c.CustomerName},{c.CustomerNationalId},{c.Amount},{c.ChequeStatus}");
+        await JS.InvokeVoidAsync("eval", $"var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(`{sb}`);a.download='cheques.csv';a.click();");
+    }
+    static string ChequeFa(string? s) => s switch
+    {
+        "AtCashDesk"=>"نزد صندوق","AtBank"=>"نزد بانک","Collected"=>"وصول","Bounced"=>"برگشت","Returned"=>"عودت","Legal"=>"حقوقی",_=>s??"—"
+    };
+}

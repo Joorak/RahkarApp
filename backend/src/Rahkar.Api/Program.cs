@@ -3,6 +3,8 @@ using System.Text.Json.Serialization;
 using Rahkar.Application;
 using Rahkar.Application.Interfaces;
 using Rahkar.Domain.Entities;
+using Rahkar.Application.Services;
+using Rahkar.Infrastructure.Services;
 using Rahkar.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Rahkar.Infrastructure;
@@ -21,6 +23,7 @@ builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.MaxDepth = 32;
     o.SerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
     o.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    o.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
 });
 
 builder.Services.AddOpenApi();
@@ -177,20 +180,163 @@ app.MapGet("/api/requests/{id:guid}/installments", async (Guid id, ApplicationDb
 app.MapGet("/api/requests/{id:guid}/payments", async (Guid id, ApplicationDbContext db) =>
 {
     var rows = await db.PaymentTransactions.AsNoTracking()
-        .Where(p => p.RequestId == id && p.Status == "Success")
+        .Where(p => p.RequestId == id)
         .OrderByDescending(p => p.PaidAt ?? p.CreatedAt)
         .Select(p => new
         {
             p.Id,
+            p.RequestId,
+            p.InstallmentId,
             p.Amount,
             p.Status,
             p.TrackingCode,
             paidAt = p.PaidAt ?? p.CreatedAt,
-            p.Description
+            p.Description,
+            purpose = p.Purpose.ToString(),
+            methodType = p.MethodType.ToString(),
+            chequeStatus = p.ChequeStatus.HasValue ? p.ChequeStatus.Value.ToString() : null,
+            p.ChequeNumber,
+            p.DaysLate,
+            p.PenaltyCalculated
         })
         .ToListAsync();
     return Results.Ok(rows);
 }).WithTags("Contracts");
+
+// همه پرداخت‌های مشتری (داشبورد → پرداخت‌ها)
+app.MapGet("/api/persons/{personId:guid}/payments", async (Guid personId, ApplicationDbContext db) =>
+{
+    var rows = await db.PaymentTransactions.AsNoTracking()
+        .Where(p => p.PersonId == personId || (p.RequestId != null && db.FacilityRequests.Any(r => r.Id == p.RequestId && r.CustomerId == personId)))
+        .OrderByDescending(p => p.PaidAt ?? p.CreatedAt)
+        .Select(p => new
+        {
+            p.Id,
+            p.RequestId,
+            requestNumber = db.FacilityRequests.Where(r => r.Id == p.RequestId).Select(r => r.RequestNumber).FirstOrDefault(),
+            p.InstallmentId,
+            installmentNumber = p.InstallmentId == null ? (int?)null : db.Installments.Where(i => i.Id == p.InstallmentId).Select(i => (int?)i.InstallmentNumber).FirstOrDefault(),
+            p.Amount,
+            p.Status,
+            p.TrackingCode,
+            paidAt = p.PaidAt ?? p.CreatedAt,
+            p.Description,
+            purpose = p.Purpose.ToString(),
+            methodType = p.MethodType.ToString(),
+            chequeStatus = p.ChequeStatus.HasValue ? p.ChequeStatus.Value.ToString() : null,
+            p.ChequeNumber,
+            p.DaysLate,
+            p.PenaltyCalculated
+        })
+        .ToListAsync();
+    return Results.Ok(rows);
+}).WithTags("Payments");
+
+// پیش‌نمایش پرداخت قسط + جریمه دیرکرد
+app.MapGet("/api/installments/{id:guid}/pay-preview", async (Guid id, ApplicationDbContext db) =>
+{
+    var inst = await db.Installments.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id);
+    if (inst is null) return Results.NotFound();
+    var req = await db.FacilityRequests.AsNoTracking().FirstOrDefaultAsync(r => r.Id == inst.RequestId);
+    var today = DateOnly.FromDateTime(DateTime.Today);
+    var daysLate = Math.Max(0, today.DayNumber - inst.DueDate.DayNumber);
+    var rate = (double)(req?.InterestRate ?? 23m);
+    // جریمه روزانه ≈ مبلغ قسط × (نرخ تسهیلات%/100) × 1.5 / 365
+    var daily = (double)inst.TotalAmount * (rate / 100.0) * 1.5 / 365.0;
+    var penalty = daysLate <= 0 ? 0m : Math.Round((decimal)(daily * daysLate), 0);
+    var remain = Math.Max(0, inst.TotalAmount - inst.PaidAmount);
+    var due = remain + penalty;
+    return Results.Ok(new
+    {
+        installmentId = inst.Id,
+        inst.InstallmentNumber,
+        inst.DueDate,
+        inst.TotalAmount,
+        inst.PaidAmount,
+        remain,
+        daysLate,
+        penalty,
+        payable = due,
+        interestRate = rate,
+        formula = "مانده قسط + (مبلغ قسط × نرخ × 1.5 / 365 × روز تأخیر)"
+    });
+}).WithTags("Payments");
+
+// ثبت پرداخت قسط (شبیه‌سازی موفق درگاه / صندوق)
+app.MapPost("/api/installments/{id:guid}/pay", async (Guid id, InstallmentPayDto dto, ApplicationDbContext db) =>
+{
+    var inst = await db.Installments.FirstOrDefaultAsync(i => i.Id == id);
+    if (inst is null) return Results.NotFound();
+    var req = await db.FacilityRequests.FirstOrDefaultAsync(r => r.Id == inst.RequestId);
+    if (req is null) return Results.NotFound();
+
+    var today = DateOnly.FromDateTime(DateTime.Today);
+    var daysLate = Math.Max(0, today.DayNumber - inst.DueDate.DayNumber);
+    var rate = (double)(req.InterestRate ?? 23m);
+    var daily = (double)inst.TotalAmount * (rate / 100.0) * 1.5 / 365.0;
+    var penalty = daysLate <= 0 ? 0m : Math.Round((decimal)(daily * daysLate), 0);
+    var remain = Math.Max(0, inst.TotalAmount - inst.PaidAmount);
+    var payable = remain + penalty;
+    var payAmount = dto.Amount > 0 ? dto.Amount : payable;
+    if (payAmount <= 0) return Results.BadRequest(new { message = "مبلغ قابل پرداخت صفر است." });
+
+    var method = Enum.TryParse<PaymentMethodType>(dto.MethodType ?? "OnlineGateway", true, out var mt) ? mt : PaymentMethodType.OnlineGateway;
+    var track = string.IsNullOrWhiteSpace(dto.TrackingCode)
+        ? $"PAY-{DateTime.Now:yyMMddHHmmss}{Random.Shared.Next(100,999)}"
+        : dto.TrackingCode!;
+
+    // تخصیص: ابتدا جریمه سپس اصل قسط
+    var appliedPenalty = Math.Min(penalty, payAmount);
+    var appliedInstallment = Math.Min(remain, payAmount - appliedPenalty);
+
+    inst.PenaltyAmount = Math.Max(inst.PenaltyAmount, penalty);
+    inst.PaidAmount += appliedInstallment;
+    if (inst.PaidAmount >= inst.TotalAmount)
+    {
+        inst.Status = InstallmentStatus.Paid;
+        inst.PaidAt = DateTime.UtcNow;
+        inst.PaymentTrackingCode = track;
+    }
+    else if (inst.PaidAmount > 0)
+        inst.Status = InstallmentStatus.Partial;
+    else if (daysLate > 0)
+        inst.Status = InstallmentStatus.Overdue;
+
+    var pay = new PaymentTransaction
+    {
+        PersonId = req.CustomerId,
+        RequestId = req.Id,
+        InstallmentId = inst.Id,
+        Amount = payAmount,
+        Status = "Success",
+        TrackingCode = track,
+        Description = dto.Description ?? $"پرداخت قسط {inst.InstallmentNumber}" + (appliedPenalty > 0 ? $" + جریمه {appliedPenalty:N0}" : ""),
+        PaidAt = DateTime.UtcNow,
+        Purpose = appliedPenalty > 0 && appliedInstallment <= 0 ? PaymentPurpose.Penalty : PaymentPurpose.Installment,
+        MethodType = method,
+        DaysLate = daysLate,
+        PenaltyCalculated = appliedPenalty,
+        ChequeStatus = method == PaymentMethodType.Cheque
+            ? (Enum.TryParse<ChequeStatus>(dto.ChequeStatus ?? "AtCashDesk", true, out var cs) ? cs : ChequeStatus.AtCashDesk)
+            : null,
+        ChequeNumber = dto.ChequeNumber,
+        ChequeBankName = dto.ChequeBankName,
+        ChequeDueDate = dto.ChequeDueDate
+    };
+    db.PaymentTransactions.Add(pay);
+    await db.SaveChangesAsync();
+
+    return Results.Ok(new
+    {
+        paymentId = pay.Id,
+        track,
+        payAmount,
+        appliedInstallment,
+        appliedPenalty,
+        installmentStatus = inst.Status.ToString(),
+        inst.PaidAmount
+    });
+}).WithTags("Payments");
 
 // پیام‌های داشبورد مشتری
 app.MapGet("/api/persons/{personId:guid}/messages", async (Guid personId, ApplicationDbContext db) =>
@@ -748,6 +894,140 @@ app.MapPost("/api/inquiries/internal-leasing", (InquiryPersonReq req) =>
 }).WithTags("Inquiries");
 
 
+
+// —— صیاد بانک مرکزی ——
+app.MapPost("/api/sayyad/inquire", async (SayyadInquireDto dto, ISayyadService sayyad) =>
+{
+    var r = await sayyad.InquireAsync(dto.SayyadId ?? "", dto.NationalId);
+    return Results.Ok(r);
+}).WithTags("Sayyad");
+
+app.MapPost("/api/sayyad/register-receipt", async (SayyadRegisterRequest dto, ISayyadService sayyad) =>
+{
+    var r = await sayyad.RegisterReceiptAsync(dto);
+    return r.Success ? Results.Ok(r) : Results.BadRequest(r);
+}).WithTags("Sayyad");
+
+app.MapPost("/api/sayyad/transfer", async (SayyadTransferDto dto, ISayyadService sayyad) =>
+{
+    var r = await sayyad.RegisterTransferAsync(dto.SayyadId ?? "", dto.FromNationalId ?? "", dto.ToNationalId ?? "");
+    return r.Success ? Results.Ok(r) : Results.BadRequest(r);
+}).WithTags("Sayyad");
+
+// اعتبارسنجی تضامین درخواست در برابر طرح
+app.MapPost("/api/requests/{id:guid}/collaterals/validate", async (Guid id, ApplicationDbContext db) =>
+{
+    var req = await db.FacilityRequests.FirstOrDefaultAsync(r => r.Id == id);
+    if (req is null) return Results.NotFound();
+    if (req.SelectedPlanId is null) return Results.BadRequest(new { message = "طرح انتخاب نشده" });
+    var plan = await db.FacilityPlans.FirstOrDefaultAsync(p => p.Id == req.SelectedPlanId);
+    if (plan is null) return Results.BadRequest(new { message = "طرح یافت نشد" });
+    var required = await db.PlanRequiredCollaterals.AsNoTracking().Where(c => c.PlanId == plan.Id).ToListAsync();
+    var groupReqs = await db.PlanGroupRequirements.AsNoTracking().Where(g => g.PlanId == plan.Id).ToListAsync();
+    var submitted = await db.RequestCollaterals.AsNoTracking().Where(c => c.RequestId == id).ToListAsync();
+    var facility = (decimal)(req.FacilityAmountRial ?? (long?)(req.ApprovedAmount ?? req.RequestedAmount) ?? 0);
+    // اصل+فرع تقریبی: تسهیلات × (1 + نرخ/100)
+    var rate = (plan.InterestRate ?? 0) / 100m;
+    var principalInterest = facility * (1 + rate);
+    var result = CollateralValidationService.Validate(plan, required, groupReqs, submitted, principalInterest);
+    return Results.Ok(result);
+}).WithTags("Collaterals");
+
+// ثبت/به‌روزرسانی تضامین درخواست + استعلام صیاد برای چک
+app.MapPost("/api/requests/{id:guid}/collaterals", async (Guid id, RequestCollateralUpsertDto dto, ApplicationDbContext db, ISayyadService sayyad) =>
+{
+    var req = await db.FacilityRequests.FirstOrDefaultAsync(r => r.Id == id);
+    if (req is null) return Results.NotFound();
+
+    RequestCollateral entity;
+    if (dto.Id is Guid existingId)
+    {
+        entity = await db.RequestCollaterals.FirstOrDefaultAsync(c => c.Id == existingId && c.RequestId == id)
+                 ?? new RequestCollateral { Id = Guid.NewGuid(), RequestId = id, CreatedAt = DateTime.UtcNow };
+        if (entity.RequestId != id) { entity.RequestId = id; db.RequestCollaterals.Add(entity); }
+    }
+    else
+    {
+        entity = new RequestCollateral { Id = Guid.NewGuid(), RequestId = id, CreatedAt = DateTime.UtcNow };
+        db.RequestCollaterals.Add(entity);
+    }
+
+    entity.CollateralType = dto.CollateralType ?? entity.CollateralType;
+    entity.Title = dto.Title ?? entity.Title;
+    entity.GroupCode = dto.GroupCode;
+    entity.Weight = dto.Weight ?? entity.Weight;
+    entity.EstimatedValue = dto.EstimatedValue;
+    entity.DetailsJson = dto.DetailsJson;
+    entity.Status = dto.Status ?? "Submitted";
+    entity.ChequeSerial = dto.ChequeSerial;
+    entity.ChequeBankCode = dto.ChequeBankCode;
+    entity.ChequeDueDate = dto.ChequeDueDate;
+    entity.ChequeAmountRial = dto.ChequeAmountRial;
+    entity.GuarantorPersonId = dto.GuarantorPersonId;
+    entity.GuarantorPackagePassed = dto.GuarantorPackagePassed ?? false;
+    entity.UpdatedAt = DateTime.UtcNow;
+
+    // یکپارچه‌سازی صیاد برای چک
+    var isCheque = (entity.CollateralType ?? "").Contains("چک") || (entity.CollateralType ?? "").Contains("صیاد");
+    if (isCheque && !string.IsNullOrWhiteSpace(dto.SayyadId))
+    {
+        var inquiry = await sayyad.InquireAsync(dto.SayyadId, dto.IssuerNationalId);
+        entity.SayyadId = inquiry.SayyadId ?? dto.SayyadId;
+        entity.SayyadStatus = inquiry.Status;
+        entity.SayyadInquiredAt = DateTime.UtcNow;
+        entity.SayyadResponseJson = inquiry.RawJson;
+        if (inquiry.AmountRial is long amt) entity.ChequeAmountRial ??= amt;
+        if (inquiry.DueDate is DateOnly dd) entity.ChequeDueDate ??= dd;
+        if (inquiry.Success && inquiry.Status is "Accepted" or "Registered")
+        {
+            // ثبت دریافت در صیاد به نام شرکت
+            var reg = await sayyad.RegisterReceiptAsync(new SayyadRegisterRequest
+            {
+                SayyadId = entity.SayyadId!,
+                ReceiverNationalId = dto.ReceiverNationalId ?? "14000000000",
+                ReceiverName = dto.ReceiverName ?? "شرکت لیزینگ راهکار",
+                AmountRial = entity.ChequeAmountRial ?? 0,
+                DueDate = entity.ChequeDueDate ?? DateOnly.FromDateTime(DateTime.Today.AddMonths(1)),
+                Description = $"تضمین درخواست {req.RequestNumber}"
+            });
+            if (reg.Success)
+            {
+                entity.SayyadStatus = "Registered";
+                entity.Status = "Verified";
+            }
+            else
+            {
+                entity.Status = "Rejected";
+                entity.SayyadStatus = reg.Status ?? "Rejected";
+            }
+        }
+        else
+        {
+            entity.Status = "Rejected";
+        }
+    }
+
+    await db.SaveChangesAsync();
+    return Results.Ok(new
+    {
+        entity.Id, entity.CollateralType, entity.Title, entity.Status,
+        entity.SayyadId, entity.SayyadStatus, entity.ChequeAmountRial, entity.ChequeDueDate,
+        entity.GuarantorPackagePassed
+    });
+}).WithTags("Collaterals");
+
+app.MapGet("/api/requests/{id:guid}/collaterals", async (Guid id, ApplicationDbContext db) =>
+{
+    var rows = await db.RequestCollaterals.AsNoTracking().Where(c => c.RequestId == id)
+        .Select(c => new {
+            c.Id, c.CollateralType, c.Title, c.GroupCode, c.Weight, c.EstimatedValue, c.Status,
+            c.SayyadId, c.SayyadStatus, c.SayyadInquiredAt, c.ChequeSerial, c.ChequeAmountRial, c.ChequeDueDate,
+            c.GuarantorPersonId, c.GuarantorPackagePassed
+        }).ToListAsync();
+    return Results.Ok(rows);
+}).WithTags("Collaterals");
+
+
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", app = "Rahkar API", time = DateTime.UtcNow }));
 
 
@@ -810,7 +1090,348 @@ app.MapPost("/api/plans/filter-eligible", async (FilterEligibleRequest body, IPl
     return Results.Ok(ids);
 }).WithTags("PlanEligibility");
 
-app.Run();
+
+// ========== Admin extended APIs ==========
+app.MapGet("/api/admin/requests", async (ApplicationDbContext db,
+    Guid? categoryId, Guid? planId, string? status, DateTime? from, DateTime? to,
+    decimal? minAmount, decimal? maxAmount, string? q, bool? needsReview, bool? contracted) =>
+{
+    var query = db.FacilityRequests.AsNoTracking().AsQueryable();
+    if (categoryId is Guid c) query = query.Where(r => r.ProductCategoryId == c);
+    if (planId is Guid p) query = query.Where(r => r.SelectedPlanId == p);
+    if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<RequestStatus>(status, true, out var st))
+        query = query.Where(r => r.Status == st);
+    if (from is DateTime f) query = query.Where(r => r.CreatedAt >= f);
+    if (to is DateTime tt) query = query.Where(r => r.CreatedAt <= tt);
+    if (minAmount is decimal mn) query = query.Where(r => (r.RequestedAmount ?? 0) >= mn);
+    if (maxAmount is decimal mx) query = query.Where(r => (r.RequestedAmount ?? 0) <= mx);
+    if (needsReview == true) query = query.Where(r => r.Status == RequestStatus.UnderReview);
+    if (contracted == true)
+        query = query.Where(r => r.Status == RequestStatus.Active || r.Status == RequestStatus.Contracted || r.Status == RequestStatus.Settled);
+    else
+    {
+        // لیست درخواست‌های ادمین: قراردادشده/جاری/تسویه نمایش داده نشوند
+        var excludeContracted = new[] { RequestStatus.Active, RequestStatus.Contracted, RequestStatus.Settled };
+        query = query.Where(r => !excludeContracted.Contains(r.Status));
+    }
+    if (!string.IsNullOrWhiteSpace(q))
+        query = query.Where(r => r.RequestNumber.Contains(q) || (r.Notes != null && r.Notes.Contains(q)));
+
+    var list = await query.OrderByDescending(r => r.CreatedAt).Take(500)
+        .Select(r => new {
+            r.Id, r.RequestNumber, StatusRaw = r.Status, r.CreatedAt, r.SubmittedAt, r.ContractedAt,
+            r.RequestedAmount, r.ApprovedAmount, r.FacilityAmountRial, r.InstallmentCount, r.InterestRate,
+            r.ProductCategoryId, r.SelectedPlanId, r.WizardStep, r.CustomerId,
+            customerName = db.Persons.Where(p => p.Id == r.CustomerId).Select(p => p.FirstName + " " + p.LastName).FirstOrDefault(),
+            customerMobile = db.Persons.Where(p => p.Id == r.CustomerId).Select(p => p.MobileNumber).FirstOrDefault(),
+            planTitle = db.FacilityPlans.Where(p => p.Id == r.SelectedPlanId).Select(p => p.Title).FirstOrDefault(),
+            categoryTitle = db.ProductCategories.Where(c => c.Id == r.ProductCategoryId).Select(c => c.Title).FirstOrDefault(),
+            needsReview = r.Status == RequestStatus.UnderReview
+        }).ToListAsync();
+    var rows = list.Select(r => new {
+        r.Id, r.RequestNumber, status = r.StatusRaw.ToString(), r.CreatedAt, r.SubmittedAt, r.ContractedAt,
+        r.RequestedAmount, r.ApprovedAmount, r.FacilityAmountRial, r.InstallmentCount, r.InterestRate,
+        r.ProductCategoryId, r.SelectedPlanId, r.WizardStep, r.CustomerId,
+        r.customerName, r.customerMobile, r.planTitle, r.categoryTitle, r.needsReview
+    });
+    return Results.Ok(rows);
+}).WithTags("Admin");
+
+app.MapGet("/api/admin/contracts", async (ApplicationDbContext db,
+    Guid? planId, string? status, DateTime? from, DateTime? to) =>
+{
+    var allowed = new[] { RequestStatus.Active, RequestStatus.Contracted, RequestStatus.Settled, RequestStatus.Approved };
+    var query = db.FacilityRequests.AsNoTracking().Where(r => allowed.Contains(r.Status));
+    if (planId is Guid p) query = query.Where(r => r.SelectedPlanId == p);
+    if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<RequestStatus>(status, true, out var st))
+        query = query.Where(r => r.Status == st);
+    if (from is DateTime f) query = query.Where(r => (r.ContractedAt ?? r.CreatedAt) >= f);
+    if (to is DateTime tt) query = query.Where(r => (r.ContractedAt ?? r.CreatedAt) <= tt);
+    var list = await query.OrderByDescending(r => r.ContractedAt ?? r.CreatedAt).Take(500)
+        .Select(r => new {
+            r.Id, r.RequestNumber, StatusRaw = r.Status, contractDate = r.ContractedAt ?? r.ApprovedAt,
+            r.FacilityAmountRial, r.InstallmentCount, r.InterestRate,
+            customerName = db.Persons.Where(p => p.Id == r.CustomerId).Select(p => p.FirstName + " " + p.LastName).FirstOrDefault(),
+            planTitle = db.FacilityPlans.Where(p => p.Id == r.SelectedPlanId).Select(p => p.Title).FirstOrDefault(),
+            paidInstallments = db.Installments.Count(i => i.RequestId == r.Id && i.Status == InstallmentStatus.Paid),
+            totalInstallments = db.Installments.Count(i => i.RequestId == r.Id),
+            overdueCount = db.Installments.Count(i => i.RequestId == r.Id && i.Status == InstallmentStatus.Overdue)
+        }).ToListAsync();
+    var rows = list.Select(r => new {
+        r.Id, r.RequestNumber, status = r.StatusRaw.ToString(), r.contractDate,
+        r.FacilityAmountRial, r.InstallmentCount, r.InterestRate,
+        r.customerName, r.planTitle, r.paidInstallments, r.totalInstallments, r.overdueCount
+    });
+    return Results.Ok(rows);
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/requests/{id:guid}/review", async (Guid id, AdminReviewDto dto, ApplicationDbContext db) =>
+{
+    var req = await db.FacilityRequests.FirstOrDefaultAsync(r => r.Id == id);
+    if (req is null) return Results.NotFound();
+    var from = req.Status;
+    if (dto.Approve)
+    {
+        req.Status = RequestStatus.Approved;
+        req.ApprovedAt = DateTime.UtcNow;
+        req.ApprovedAmount = dto.FinalGoodsAmountRial.HasValue ? dto.FinalGoodsAmountRial : req.ApprovedAmount;
+        if (dto.FinalGoodsAmountRial is long amt) req.FacilityAmountRial = amt;
+    }
+    else
+    {
+        req.Status = RequestStatus.Rejected;
+        req.Notes = (req.Notes ?? "") + " | رد کارشناس: " + (dto.Note ?? "");
+    }
+    if (!string.IsNullOrWhiteSpace(dto.ExpertNote))
+        req.Notes = (req.Notes ?? "") + " | " + dto.ExpertNote;
+    db.RequestStatusLogs.Add(new RequestStatusLog
+    {
+        RequestId = id, FromStatus = from, ToStatus = req.Status,
+        Description = dto.Note ?? (dto.Approve ? "تأیید کارشناس" : "رد کارشناس"),
+        ChangedBy = dto.Reviewer ?? "admin"
+    });
+    await db.SaveChangesAsync();
+    return Results.Ok(new { req.Id, status = req.Status.ToString() });
+}).WithTags("Admin");
+
+// SMS templates CRUD
+app.MapGet("/api/admin/sms-templates", async (ApplicationDbContext db) =>
+    Results.Ok(await db.SmsTemplates.AsNoTracking().OrderBy(x => x.Title).ToListAsync())).WithTags("Admin");
+
+app.MapPost("/api/admin/sms-templates", async (SmsTemplate body, ApplicationDbContext db) =>
+{
+    body.Id = Guid.NewGuid();
+    body.CreatedAt = DateTime.UtcNow;
+    db.SmsTemplates.Add(body);
+    await db.SaveChangesAsync();
+    return Results.Ok(body);
+}).WithTags("Admin");
+
+app.MapPut("/api/admin/sms-templates/{id:guid}", async (Guid id, SmsTemplate body, ApplicationDbContext db) =>
+{
+    var e = await db.SmsTemplates.FirstOrDefaultAsync(x => x.Id == id);
+    if (e is null) return Results.NotFound();
+    e.Code = body.Code; e.Title = body.Title; e.IsActive = body.IsActive;
+    e.BodyTemplate = body.BodyTemplate; e.Description = body.Description;
+    e.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(e);
+}).WithTags("Admin");
+
+app.MapDelete("/api/admin/sms-templates/{id:guid}", async (Guid id, ApplicationDbContext db) =>
+{
+    var e = await db.SmsTemplates.FirstOrDefaultAsync(x => x.Id == id);
+    if (e is null) return Results.NotFound();
+    e.IsDeleted = true; e.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/sms/send", async (AdminSmsSendDto dto, ApplicationDbContext db) =>
+{
+    var tpl = await db.SmsTemplates.AsNoTracking().FirstOrDefaultAsync(t => t.Id == dto.TemplateId && t.IsActive);
+    if (tpl is null) return Results.BadRequest(new { message = "الگو یافت نشد" });
+    var sent = new List<object>();
+    foreach (var personId in dto.PersonIds ?? new List<Guid>())
+    {
+        var person = await db.Persons.AsNoTracking().FirstOrDefaultAsync(p => p.Id == personId);
+        if (person is null) continue;
+        var text = tpl.BodyTemplate
+            .Replace("{{CustomerName}}", $"{person.FirstName} {person.LastName}".Trim())
+            .Replace("{{Mobile}}", person.MobileNumber ?? "")
+            .Replace("{{Today}}", DateTime.Now.ToString("yyyy/MM/dd"))
+            .Replace("{{UserText}}", dto.UserText ?? "")
+            .Replace("{{RequestNumber}}", dto.RequestNumber ?? "")
+            .Replace("{{WizardStep}}", dto.WizardStep ?? "")
+            .Replace("{{Amount}}", dto.Amount ?? "");
+        // شبیه‌سازی ارسال
+        sent.Add(new { personId, mobile = person.MobileNumber, text });
+        db.CustomerMessages.Add(new CustomerMessage
+        {
+            PersonId = personId,
+            RequestId = dto.RequestId,
+            MessageType = "Sms",
+            Title = tpl.Title,
+            Body = text,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { count = sent.Count, items = sent });
+}).WithTags("Admin");
+
+// Cheque management
+app.MapGet("/api/admin/cheques", async (ApplicationDbContext db, string? status, DateOnly? from, DateOnly? to) =>
+{
+    var q = db.PaymentTransactions.AsNoTracking()
+        .Where(p => p.MethodType == PaymentMethodType.Cheque);
+    if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ChequeStatus>(status, true, out var st))
+        q = q.Where(p => p.ChequeStatus == st);
+    if (from is DateOnly f) q = q.Where(p => p.ChequeDueDate >= f);
+    if (to is DateOnly tt) q = q.Where(p => p.ChequeDueDate <= tt);
+    var rows = await q.OrderByDescending(p => p.PaidAt ?? p.CreatedAt).Take(500)
+        .Select(p => new {
+            p.Id, p.Amount, p.Status, p.TrackingCode, p.ChequeNumber, p.ChequeBankName,
+            p.ChequeDueDate, chequeStatus = p.ChequeStatus.HasValue ? p.ChequeStatus.Value.ToString() : null,
+            p.RequestId, p.PersonId, p.PaidAt,
+            requestNumber = db.FacilityRequests.Where(r => r.Id == p.RequestId).Select(r => r.RequestNumber).FirstOrDefault(),
+            customerNationalId = db.Persons.Where(x => x.Id == p.PersonId).Select(x => x.NationalId).FirstOrDefault(),
+            customerName = db.Persons.Where(x => x.Id == p.PersonId).Select(x => x.FirstName + " " + x.LastName).FirstOrDefault()
+        }).ToListAsync();
+    return Results.Ok(rows);
+}).WithTags("Admin");
+
+// انتقال وضعیت مجاز چک
+static bool CanTransitionCheque(ChequeStatus? from, ChequeStatus to) => (from, to) switch
+{
+    (null, _) => true,
+    (ChequeStatus.AtCashDesk, ChequeStatus.AtBank) => true,
+    (ChequeStatus.AtCashDesk, ChequeStatus.Returned) => true,
+    (ChequeStatus.AtBank, ChequeStatus.Collected) => true,
+    (ChequeStatus.AtBank, ChequeStatus.Bounced) => true,
+    (ChequeStatus.Bounced, ChequeStatus.AtCashDesk) => true,
+    (ChequeStatus.Bounced, ChequeStatus.Legal) => true,
+    (ChequeStatus.AtCashDesk, ChequeStatus.Legal) => false,
+    (ChequeStatus.AtBank, ChequeStatus.Returned) => false, // ابتدا باید برگشت
+    (ChequeStatus.AtCashDesk, ChequeStatus.Collected) => false,
+    (ChequeStatus.AtCashDesk, ChequeStatus.Bounced) => false,
+    _ when from == to => true,
+    _ => false
+};
+
+app.MapPost("/api/admin/cheques/change-status", async (ChequeStatusChangeDto dto, ApplicationDbContext db) =>
+{
+    if (!Enum.TryParse<ChequeStatus>(dto.ToStatus, true, out var to))
+        return Results.BadRequest(new { message = "وضعیت نامعتبر" });
+    var ids = dto.PaymentIds ?? new List<Guid>();
+    var list = await db.PaymentTransactions.Where(p => ids.Contains(p.Id) && p.MethodType == PaymentMethodType.Cheque).ToListAsync();
+    var results = new List<object>();
+    foreach (var p in list)
+    {
+        if (!CanTransitionCheque(p.ChequeStatus, to))
+        {
+            results.Add(new { p.Id, ok = false, message = $"انتقال از {p.ChequeStatus} به {to} مجاز نیست" });
+            continue;
+        }
+        var from = p.ChequeStatus;
+        p.ChequeStatus = to;
+        p.UpdatedAt = DateTime.UtcNow;
+        db.ChequeStatusHistories.Add(new ChequeStatusHistory
+        {
+            PaymentTransactionId = p.Id,
+            FromStatus = from,
+            ToStatus = to,
+            Note = dto.Note,
+            ChangedBy = dto.ChangedBy ?? "admin",
+            ChangedAt = DateTime.UtcNow
+        });
+        results.Add(new { p.Id, ok = true, from = from?.ToString(), to = to.ToString() });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(results);
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/cheques/bank-dispatch", async (ChequeBankDispatchDto dto, ApplicationDbContext db) =>
+{
+    var ids = dto.PaymentIds ?? new List<Guid>();
+    var list = await db.PaymentTransactions.Where(p => ids.Contains(p.Id) && p.MethodType == PaymentMethodType.Cheque).ToListAsync();
+    var ok = new List<object>();
+    foreach (var p in list)
+    {
+        if (!CanTransitionCheque(p.ChequeStatus, ChequeStatus.AtBank))
+            continue;
+        var from = p.ChequeStatus;
+        p.ChequeStatus = ChequeStatus.AtBank;
+        p.Description = (p.Description ?? "") + $" | ارسال به بانک {dto.BankAccountIban}";
+        db.ChequeStatusHistories.Add(new ChequeStatusHistory
+        {
+            PaymentTransactionId = p.Id, FromStatus = from, ToStatus = ChequeStatus.AtBank,
+            Note = $"ارسال به حساب {dto.BankAccountIban}", ChangedBy = dto.ChangedBy ?? "admin", ChangedAt = DateTime.UtcNow
+        });
+        ok.Add(new { p.Id, p.ChequeNumber, p.Amount });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { bankAccountIban = dto.BankAccountIban, count = ok.Count, items = ok });
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/cheques/import-status", async (ChequeImportDto dto, ApplicationDbContext db) =>
+{
+    if (!Enum.TryParse<ChequeStatus>(dto.TargetStatus, true, out var to))
+        return Results.BadRequest(new { message = "وضعیت نامعتبر" });
+    var updated = 0; var rejected = new List<string>();
+    foreach (var row in dto.Rows ?? new())
+    {
+        var q = db.PaymentTransactions.Where(p => p.MethodType == PaymentMethodType.Cheque);
+        if (!string.IsNullOrWhiteSpace(row.ChequeNumber))
+            q = q.Where(p => p.ChequeNumber == row.ChequeNumber);
+        if (!string.IsNullOrWhiteSpace(row.NationalId))
+            q = q.Where(p => db.Persons.Any(x => x.Id == p.PersonId && x.NationalId == row.NationalId));
+        if (!string.IsNullOrWhiteSpace(row.RequestNumber))
+            q = q.Where(p => db.FacilityRequests.Any(r => r.Id == p.RequestId && r.RequestNumber == row.RequestNumber));
+        var pmt = await q.FirstOrDefaultAsync();
+        if (pmt is null) { rejected.Add(row.ChequeNumber ?? "?"); continue; }
+        if (!CanTransitionCheque(pmt.ChequeStatus, to)) { rejected.Add(pmt.ChequeNumber ?? pmt.Id.ToString()); continue; }
+        var from = pmt.ChequeStatus;
+        pmt.ChequeStatus = to;
+        db.ChequeStatusHistories.Add(new ChequeStatusHistory
+        {
+            PaymentTransactionId = pmt.Id, FromStatus = from, ToStatus = to,
+            Note = $"ورود از فایل {row.StatusDate}", ChangedBy = "import", ChangedAt = DateTime.UtcNow
+        });
+        updated++;
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { updated, rejected });
+}).WithTags("Admin");
+
+// Packages CRUD detail
+app.MapGet("/api/admin/packages/{id:guid}", async (Guid id, ApplicationDbContext db) =>
+{
+    var pkg = await db.InquiryPackages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+    if (pkg is null) return Results.NotFound();
+    var items = await db.InquiryPackageItems.AsNoTracking().Where(i => i.PackageId == id).ToListAsync();
+    var rules = await db.InquiryPackageRules.AsNoTracking().Where(r => r.PackageId == id).ToListAsync();
+    return Results.Ok(new { pkg, items, rules });
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/packages", async (InquiryPackage body, ApplicationDbContext db) =>
+{
+    body.Id = body.Id == Guid.Empty ? Guid.NewGuid() : body.Id;
+    body.CreatedAt = DateTime.UtcNow;
+    db.InquiryPackages.Add(body);
+    await db.SaveChangesAsync();
+    return Results.Ok(body);
+}).WithTags("Admin");
+
+app.MapPut("/api/admin/packages/{id:guid}", async (Guid id, InquiryPackage body, ApplicationDbContext db) =>
+{
+    var e = await db.InquiryPackages.FirstOrDefaultAsync(x => x.Id == id);
+    if (e is null) return Results.NotFound();
+    e.Code = body.Code; e.Title = body.Title; e.Description = body.Description;
+    e.IsActive = body.IsActive; e.DisplayOrder = body.DisplayOrder; e.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(e);
+}).WithTags("Admin");
+
+// Finance KPIs
+app.MapGet("/api/admin/finance/summary", async (ApplicationDbContext db) =>
+{
+    var inst = await db.Installments.AsNoTracking().ToListAsync();
+    var pays = await db.PaymentTransactions.AsNoTracking().Where(p => p.Status == "Success").ToListAsync();
+    var today = DateOnly.FromDateTime(DateTime.Today);
+    return Results.Ok(new {
+        totalFacility = await db.FacilityRequests.Where(r => r.FacilityAmountRial != null).SumAsync(r => (long?)r.FacilityAmountRial) ?? 0,
+        totalPrincipal = inst.Sum(i => i.PrincipalAmount),
+        totalInterest = inst.Sum(i => i.InterestAmount),
+        totalPenalty = inst.Sum(i => i.PenaltyAmount),
+        paidAmount = pays.Sum(p => p.Amount),
+        overdueCount = inst.Count(i => i.Status == InstallmentStatus.Overdue || (i.DueDate < today && i.Status != InstallmentStatus.Paid)),
+        overdueAmount = inst.Where(i => i.Status == InstallmentStatus.Overdue || (i.DueDate < today && i.Status != InstallmentStatus.Paid))
+            .Sum(i => Math.Max(0, i.TotalAmount - i.PaidAmount)),
+        dueThisMonth = inst.Where(i => i.DueDate.Month == today.Month && i.DueDate.Year == today.Year).Sum(i => i.TotalAmount),
+        prepayments = pays.Where(p => p.Purpose == PaymentPurpose.Prepayment).Sum(p => p.Amount)
+    });
+}).WithTags("Admin");
 
 // ----- Mapping (no navigation properties) -----
 static object MapCategory(ProductCategory c) => new
@@ -824,7 +1445,6 @@ static object MapCategory(ProductCategory c) => new
     c.IsActive,
     c.ImageUrl
 };
-
 static object MapPlan(FacilityPlan p) => new
 {
     p.Id,
@@ -848,7 +1468,6 @@ static object MapPlan(FacilityPlan p) => new
     p.PaymentMethod,
     p.LatePaymentPenaltyFormula
 };
-
 static object MapRequest(FacilityRequest r) => new
 {
     r.Id,
@@ -869,6 +1488,88 @@ static object MapRequest(FacilityRequest r) => new
     r.RemainingPayableRial
 };
 
+
+// ===== Admin Products =====
+app.MapGet("/api/admin/products", async (ApplicationDbContext db, int? take) =>
+{
+    var n = take ?? 200;
+    var rows = await db.Products.AsNoTracking()
+        .OrderByDescending(p => p.CreatedAt)
+        .Take(n)
+        .Select(p => new {
+            p.Id, p.Title, p.Code, p.Brand, p.Price,
+            categoryId = p.ProductCategoryId,
+            categoryCode = db.ProductCategories.Where(c => c.Id == p.ProductCategoryId).Select(c => c.Code).FirstOrDefault(),
+            p.IsActive, p.ModelYear, p.ColorName, p.StockQuantity
+        })
+        .ToListAsync();
+    return Results.Ok(rows);
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/products", async (ProductWriteDto dto, ApplicationDbContext db) =>
+{
+    if (string.IsNullOrWhiteSpace(dto.Title) || dto.ProductCategoryId == Guid.Empty)
+        return Results.BadRequest(new { message = "عنوان و گروه کالا الزامی است." });
+    var entity = new Product
+    {
+        Id = Guid.NewGuid(),
+        Title = dto.Title.Trim(),
+        Code = dto.Code,
+        Brand = dto.Brand,
+        ProductCategoryId = dto.ProductCategoryId,
+        Price = dto.Price,
+        ModelYear = int.TryParse(dto.ModelYear, out var y) ? y : null,
+        ColorName = dto.ColorName,
+        Description = dto.Description,
+        IsActive = true,
+        StockQuantity = dto.StockQuantity ?? 1,
+        CreatedAt = DateTime.UtcNow
+    };
+    db.Products.Add(entity);
+    if (!string.IsNullOrWhiteSpace(dto.ImageUrl))
+    {
+        db.Set<ProductMedia>().Add(new ProductMedia
+        {
+            Id = Guid.NewGuid(),
+            ProductId = entity.Id,
+            Url = dto.ImageUrl!,
+            MediaType = "Image",
+            IsPrimary = true,
+            DisplayOrder = 0,
+            CreatedAt = DateTime.UtcNow
+        });
+    }
+    await db.SaveChangesAsync();
+    return Results.Ok(new { entity.Id, entity.Title, entity.Code });
+}).WithTags("Admin");
+
+
+app.Run();
+
+record ProductWriteDto(string Title, Guid ProductCategoryId, string? Code = null, string? Brand = null, decimal? Price = null, string? ModelYear = null, string? ColorName = null, string? Description = null, string? ImageUrl = null, string? ChassisNo = null, int? StockQuantity = null);
+record AdminReviewDto(bool Approve, string? Note, string? ExpertNote, string? Reviewer, long? FinalGoodsAmountRial);
+record AdminSmsSendDto(Guid TemplateId, List<Guid>? PersonIds, Guid? RequestId, string? RequestNumber, string? UserText, string? WizardStep, string? Amount);
+record ChequeStatusChangeDto(List<Guid>? PaymentIds, string ToStatus, string? Note, string? ChangedBy);
+record ChequeBankDispatchDto(List<Guid>? PaymentIds, string BankAccountIban, string? ChangedBy);
+record ChequeImportDto(string TargetStatus, List<ChequeImportRow>? Rows);
+record ChequeImportRow(string? StatusDate, string? ChequeNumber, string? NationalId, string? RequestNumber);
+
+
+
+record SayyadInquireDto(string? SayyadId, string? NationalId);
+record SayyadTransferDto(string? SayyadId, string? FromNationalId, string? ToNationalId);
+record RequestCollateralUpsertDto(
+    Guid? Id, string? CollateralType, string? Title, string? GroupCode, int? Weight,
+    decimal? EstimatedValue, string? DetailsJson, string? Status,
+    string? SayyadId, string? ChequeSerial, string? ChequeBankCode, DateOnly? ChequeDueDate, long? ChequeAmountRial,
+    string? IssuerNationalId, string? ReceiverNationalId, string? ReceiverName,
+    Guid? GuarantorPersonId, bool? GuarantorPackagePassed);
+
+
+
+
+
+
 // ----- Request DTOs -----
 record VehicleGoodsDto(
     string Brand,
@@ -882,6 +1583,7 @@ record VehicleGoodsDto(
     string? City,
     string? Notes);
 record WizardStepDto(int Step, string? StepName = null);
+record InstallmentPayDto(decimal Amount = 0, string? MethodType = null, string? TrackingCode = null, string? Description = null, string? ChequeStatus = null, string? ChequeNumber = null, string? ChequeBankName = null, DateOnly? ChequeDueDate = null);
 record OtpRequest(string Mobile);
 record OtpVerifyRequest(string Mobile, string Code, bool RememberMe = false);
 record CreateRequestDto(Guid CustomerId);

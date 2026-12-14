@@ -1,0 +1,254 @@
+@page "/admin-contracts"
+@layout AdminLayout
+@inject AdminApiClient Api
+@inject IJSRuntime JS
+
+<div class="admin-page-title">لیست قراردادها</div>
+
+<div class="card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-3">
+            <label class="form-label small text-muted mb-1">وضعیت</label>
+            <select class="form-select" @bind="_status">
+                <option value="">همه</option>
+                <option value="Active">جاری</option>
+                <option value="Contracted">منعقد شده</option>
+                <option value="Settled">تسویه</option>
+                <option value="Approved">تأیید شده</option>
+            </select>
+        </div>
+        <div class="col-md-4 d-flex gap-2">
+            <Button Color="Color.Danger" Icon="fa-solid fa-filter" OnClick="Load">اعمال فیلتر</Button>
+            <Button Color="Color.Secondary" Icon="fa-solid fa-file-csv" OnClick="ExportCsv">صدور CSV</Button>
+            <Button Color="Color.Primary" Icon="fa-solid fa-paper-plane" IsDisabled="@(Selected.Count==0)" OnClick="SendGroupSms">پیامک گروهی</Button>
+        </div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(Error)) { <div class="alert alert-danger">@Error</div> }
+@if (!string.IsNullOrEmpty(Info)) { <div class="alert alert-info">@Info</div> }
+
+<Table TItem="AdminContractDto" Items="Rows" IsBordered="true" IsStriped="true"
+       IsMultipleSelect="true" ShowToolbar="true" ShowColumnList="true" ShowRefresh="true"
+       OnRefreshAsync="OnTableRefresh" OnSelectedRowsChanged="OnSelected"
+       class="card">
+        <TableColumns>
+        <TableColumn @bind-Field="@context.RequestNumber" Text="شماره" Sortable="true" Filterable="true" />
+        <TableColumn @bind-Field="@context.CustomerName" Text="مشتری" Filterable="true" />
+        <TableColumn @bind-Field="@context.PlanTitle" Text="طرح" />
+        <TableColumn @bind-Field="@context.FacilityAmountRial" Text="مبلغ تسهیلات" Sortable="true">
+            <Template Context="v">@((v.Value ?? 0).ToString("N0"))</Template>
+        </TableColumn>
+        <TableColumn @bind-Field="@context.PaidInstallments" Text="پرداخت‌شده" Sortable="true" />
+        <TableColumn @bind-Field="@context.TotalInstallments" Text="کل اقساط" Sortable="true" />
+        <TableColumn @bind-Field="@context.OverdueCount" Text="معوق" Sortable="true" />
+        <TableColumn @bind-Field="@context.Status" Text="وضعیت">
+            <Template Context="v"><span class="badge-status @StatusClass(v.Value)">@StatusFa(v.Value)</span></Template>
+        </TableColumn>
+        <TableColumn @bind-Field="@context.ContractDate" Text="تاریخ قرارداد" Sortable="true">
+            <Template Context="v">@JalaliDate.Format(v.Value)</Template>
+        </TableColumn>
+        <TableColumn @bind-Field="@context.Id" Text="عملیات" Width="280">
+            <Template Context="v">
+                @{
+                    var row = Rows?.FirstOrDefault(x => x.Id == v.Value);
+                }
+                @if (row is not null)
+                {
+                    <div class="d-flex flex-wrap gap-1">
+                        <button class="btn btn-sm btn-outline-primary" @onclick="() => ShowInstallments(row)">اقساط</button>
+                        <button class="btn btn-sm btn-outline-secondary" @onclick="() => ShowPayments(row)">پرداخت‌ها</button>
+                        <button class="btn btn-sm btn-outline-success" @onclick="() => SendSingleSms(row)">پیامک</button>
+                        <button class="btn btn-sm btn-outline-info" @onclick="() => SendInApp(row)">پیام داخلی</button>
+                    </div>
+                }
+            </Template>
+        </TableColumn>
+    </TableColumns>
+</Table>
+
+@if (_detailTitle is not null)
+{
+    <div class="card mt-3 p-3">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <strong>@_detailTitle</strong>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="CloseDetail">بستن</button>
+        </div>
+        @if (_installments is not null)
+        {
+            <div class="table-responsive">
+                <table class="table table-sm">
+                    <thead><tr><th>#</th><th>سررسید</th><th>مبلغ</th><th>پرداخت‌شده</th><th>جریمه</th><th>وضعیت</th></tr></thead>
+                    <tbody>
+                    @foreach (var i in _installments.OrderBy(x => x.InstallmentNumber))
+                    {
+                        <tr>
+                            <td>@i.InstallmentNumber</td>
+                            <td>@JalaliDate.Format(i.DueDate)</td>
+                            <td dir="ltr">@i.TotalAmount.ToString("N0")</td>
+                            <td dir="ltr">@i.PaidAmount.ToString("N0")</td>
+                            <td dir="ltr">@i.PenaltyAmount.ToString("N0")</td>
+                            <td>@i.Status</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+        @if (_payments is not null)
+        {
+            <div class="table-responsive">
+                <table class="table table-sm">
+                    <thead><tr><th>تاریخ</th><th>مبلغ</th><th>بابت</th><th>روش</th><th>پیگیری</th><th>وضعیت</th></tr></thead>
+                    <tbody>
+                    @foreach (var p in _payments.OrderByDescending(x => x.PaidAt))
+                    {
+                        <tr>
+                            <td>@JalaliDate.Format(p.PaidAt, true)</td>
+                            <td dir="ltr">@p.Amount.ToString("N0")</td>
+                            <td>@p.Purpose</td>
+                            <td>@p.MethodType</td>
+                            <td dir="ltr">@(p.TrackingCode ?? "—")</td>
+                            <td>@p.Status</td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    List<AdminContractDto>? Rows = new();
+    List<AdminContractDto> Selected = new();
+    string? _status, Error, Info, _detailTitle;
+    List<AdminInstallmentDto>? _installments;
+    List<AdminPaymentDto>? _payments;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    Task OnSelected(List<AdminContractDto> rows)
+    {
+        Selected = rows;
+        return Task.CompletedTask;
+    }
+
+    async Task Load()
+    {
+        Error = null;
+        try
+        {
+            var q = string.IsNullOrWhiteSpace(_status) ? null : "status=" + Uri.EscapeDataString(_status);
+            Rows = await Api.GetContractsAsync(q) ?? new();
+        }
+        catch (Exception ex)
+        {
+            Error = ex.Message;
+            Rows = new();
+        }
+    }
+
+    async Task ShowInstallments(AdminContractDto c)
+    {
+        _payments = null;
+        _detailTitle = $"جدول اقساط — {c.RequestNumber}";
+        try { _installments = await Api.GetRequestInstallmentsAsync(c.Id) ?? new(); }
+        catch (Exception ex) { Error = ex.Message; _installments = new(); }
+    }
+
+    async Task ShowPayments(AdminContractDto c)
+    {
+        _installments = null;
+        _detailTitle = $"پرداخت‌ها — {c.RequestNumber}";
+        try { _payments = await Api.GetRequestPaymentsAsync(c.Id) ?? new(); }
+        catch (Exception ex) { Error = ex.Message; _payments = new(); }
+    }
+
+    void CloseDetail()
+    {
+        _detailTitle = null;
+        _installments = null;
+        _payments = null;
+    }
+
+    async Task SendSingleSms(AdminContractDto c)
+    {
+        var templates = await Api.GetSmsTemplatesAsync() ?? new();
+        var t = templates.FirstOrDefault();
+        if (t is null) { Info = "الگوی پیامک تعریف نشده."; return; }
+        var (ok, msg) = await Api.SendSmsAsync(new {
+            templateId = t.Id,
+            requestId = c.Id,
+            requestNumber = c.RequestNumber,
+            userText = $"یادآوری اقساط قرارداد {c.RequestNumber}"
+        });
+        Info = ok ? $"پیامک قرارداد {c.RequestNumber} ارسال شد." : msg;
+    }
+
+    async Task SendGroupSms()
+    {
+        if (Selected.Count == 0) { Info = "ردیفی انتخاب نشده است."; return; }
+        var templates = await Api.GetSmsTemplatesAsync() ?? new();
+        var t = templates.FirstOrDefault();
+        if (t is null) { Info = "الگوی پیامک تعریف نشده."; return; }
+        var okCount = 0;
+        foreach (var c in Selected)
+        {
+            var (ok, _) = await Api.SendSmsAsync(new {
+                templateId = t.Id,
+                requestId = c.Id,
+                requestNumber = c.RequestNumber,
+                userText = $"یادآوری گروهی قرارداد {c.RequestNumber}"
+            });
+            if (ok) okCount++;
+        }
+        Info = $"پیامک گروهی: {okCount} از {Selected.Count} ارسال شد.";
+    }
+
+    async Task SendInApp(AdminContractDto c)
+    {
+        // ثبت پیام درون‌برنامه‌ای از مسیر پیامک ادمین با پرچم داخلی در متن
+        var templates = await Api.GetSmsTemplatesAsync() ?? new();
+        var t = templates.FirstOrDefault();
+        if (t is null)
+        {
+            Info = $"پیام داخلی برای {c.CustomerName} ثبت نشد — الگوی پیامک لازم است.";
+            return;
+        }
+        var (ok, msg) = await Api.SendSmsAsync(new {
+            templateId = t.Id,
+            requestId = c.Id,
+            requestNumber = c.RequestNumber,
+            userText = $"[INAPP] پیام داخلی قرارداد {c.RequestNumber}"
+        });
+        Info = ok ? $"پیام درون‌برنامه‌ای برای {c.CustomerName} ثبت شد." : msg;
+    }
+
+    async Task ExportCsv()
+    {
+        if (Rows is null) return;
+        var sb = new System.Text.StringBuilder("Request,Customer,Amount,Status,ContractDate\\n");
+        foreach (var c in Rows)
+            sb.AppendLine($"{c.RequestNumber},{c.CustomerName},{c.FacilityAmountRial},{c.Status},{JalaliDate.Format(c.ContractDate)}");
+        await JS.InvokeVoidAsync("eval",
+            $"var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(`{sb}`);a.download='contracts.csv';a.click();");
+    }
+
+    static string StatusFa(string? s) => (s ?? "").ToLowerInvariant() switch
+    {
+        "active" => "جاری",
+        "contracted" => "منعقد شده",
+        "settled" => "تسویه",
+        "approved" => "تأیید شده",
+        _ => s ?? "—"
+    };
+
+    static string StatusClass(string? s) => (s ?? "").ToLowerInvariant() switch
+    {
+        "active" or "contracted" => "active",
+        "settled" => "settled",
+        "approved" => "approved",
+        _ => "default"
+    };
+}

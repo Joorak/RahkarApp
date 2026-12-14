@@ -74,6 +74,19 @@ public class RahkarApiClient
     public Task<List<PaymentRowDto>?> GetRequestPaymentsAsync(Guid requestId)
         => _http.GetFromJsonAsync<List<PaymentRowDto>>($"/api/requests/{requestId}/payments", JsonOpts);
 
+    public Task<List<PaymentRowDto>?> GetPersonPaymentsAsync(Guid personId)
+        => _http.GetFromJsonAsync<List<PaymentRowDto>>($"/api/persons/{personId}/payments", JsonOpts);
+
+    public Task<InstallmentPayPreviewDto?> GetInstallmentPayPreviewAsync(Guid installmentId)
+        => _http.GetFromJsonAsync<InstallmentPayPreviewDto>($"/api/installments/{installmentId}/pay-preview", JsonOpts);
+
+    public async Task<InstallmentPayResultDto?> PayInstallmentAsync(Guid installmentId, object body)
+    {
+        var res = await _http.PostAsJsonAsync($"/api/installments/{installmentId}/pay", body, JsonOpts);
+        if (!res.IsSuccessStatusCode) return null;
+        return await res.Content.ReadFromJsonAsync<InstallmentPayResultDto>(JsonOpts);
+    }
+
     public Task<List<CustomerMessageDto>?> GetMessagesAsync(Guid personId)
         => _http.GetFromJsonAsync<List<CustomerMessageDto>>($"/api/persons/{personId}/messages", JsonOpts);
 
@@ -187,6 +200,22 @@ public class RahkarApiClient
     private record ApiMessage(string? Message);
     private record TokenResponse(bool Success, string? Token, string? Message);
     private record PayResponse(bool Success, string? TrackingCode, string? Message);
+
+    public Task<SayyadInquiryDto?> SayyadInquireAsync(object body)
+        => PostJsonAsync<SayyadInquiryDto>("/api/sayyad/inquire", body);
+
+    public Task<CollateralValidationDto?> ValidateCollateralsAsync(Guid requestId)
+        => PostJsonAsync<CollateralValidationDto>($"/api/requests/{requestId}/collaterals/validate", new { });
+
+    public Task<RequestCollateralDto?> UpsertCollateralAsync(Guid requestId, object body)
+        => PostJsonAsync<RequestCollateralDto>($"/api/requests/{requestId}/collaterals", body);
+
+    private async Task<T?> PostJsonAsync<T>(string url, object body)
+    {
+        var res = await _http.PostAsJsonAsync(url, body, JsonOpts);
+        if (!res.IsSuccessStatusCode) return default;
+        return await res.Content.ReadFromJsonAsync<T>(JsonOpts);
+    }
 }
 
 public record PlanDto(
@@ -267,7 +296,22 @@ public record InstallmentRowDto(
 
 public record PaymentRowDto(
     Guid Id, decimal Amount, string? Status, string? TrackingCode,
-    DateTime? PaidAt, string? Description);
+    DateTime? PaidAt, string? Description,
+    Guid? RequestId = null, string? RequestNumber = null,
+    Guid? InstallmentId = null, int? InstallmentNumber = null,
+    string? Purpose = null, string? MethodType = null,
+    string? ChequeStatus = null, string? ChequeNumber = null,
+    int? DaysLate = null, decimal PenaltyCalculated = 0);
+
+public record InstallmentPayPreviewDto(
+    Guid InstallmentId, int InstallmentNumber, DateOnly DueDate,
+    decimal TotalAmount, decimal PaidAmount, decimal Remain,
+    int DaysLate, decimal Penalty, decimal Payable, double InterestRate, string? Formula);
+
+public record InstallmentPayResultDto(
+    Guid PaymentId, string? Track, decimal PayAmount,
+    decimal AppliedInstallment, decimal AppliedPenalty,
+    string? InstallmentStatus, decimal PaidAmount);
 
 public record CustomerMessageDto(
     Guid Id, Guid? RequestId, string? MessageType, string? Title, string? Body,
@@ -280,3 +324,14 @@ public record ContractDocDto(
 
 public record ContractPrintDto(
     string? Title, string? Html, string? RequestNumber, bool Signed, string? SignatureCode);
+
+public record SayyadInquiryDto(
+    bool Success, string? SayyadId, string? Status, string? IssuerName, string? IssuerNationalId,
+    long? AmountRial, DateOnly? DueDate, string? BankName, string? BankCode, string? Serial, string? Message);
+
+public record CollateralValidationDto(bool IsValid, List<string>? Errors, List<string>? Warnings);
+
+public record RequestCollateralDto(
+    Guid Id, string? CollateralType, string? Title, string? Status,
+    string? SayyadId, string? SayyadStatus, long? ChequeAmountRial, DateOnly? ChequeDueDate,
+    bool GuarantorPackagePassed);

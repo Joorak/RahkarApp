@@ -1,47 +1,150 @@
 @page "/payments"
 @layout SharedLayout
+@inject RahkarApiClient Api
 @inject AuthState Auth
 @inject NavigationManager Nav
 
-<h5 class="mb-3">لیست پرداخت‌های موفق</h5>
-<div class="wf-card">
-    <div class="table-responsive">
-        <table class="table table-hover mb-0 wf-table">
-            <thead>
+<div class="d-flex align-items-center gap-2 mb-3">
+    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="GoBack">
+        <i class="fa-solid fa-arrow-right"></i> بازگشت
+    </button>
+    <h5 class="mb-0">پرداخت‌ها</h5>
+</div>
+
+@if (Loading)
+{
+    <div class="text-muted">در حال بارگذاری…</div>
+}
+else if (!string.IsNullOrEmpty(Error))
+{
+    <div class="alert alert-warning">@Error</div>
+}
+else if (Items.Count == 0)
+{
+    <div class="alert alert-light border">پرداختی ثبت نشده است.</div>
+}
+else
+{
+    <div class="table-responsive wf-card">
+        <table class="table table-hover table-sm mb-0 align-middle">
+            <thead class="table-secondary">
                 <tr>
-                    <th>شماره تسهیلات</th>
-                    <th>تاریخ پرداخت</th>
+                    <th>تاریخ</th>
+                    <th>شماره درخواست</th>
+                    <th>پرداخت برای</th>
+                    <th>نوع پرداخت</th>
+                    <th>قسط</th>
+                    <th>مبلغ</th>
+                    <th>جریمه</th>
                     <th>وضعیت</th>
-                    <th>مبلغ (ریال)</th>
-                    <th>کد پیگیری</th>
+                    <th>وضعیت چک</th>
+                    <th>پیگیری</th>
                 </tr>
             </thead>
             <tbody>
                 @foreach (var p in Items)
                 {
                     <tr>
-                        <td dir="ltr">@p.No</td>
-                        <td>@p.Date</td>
-                        <td><span class="badge bg-success">@p.Status</span></td>
-                        <td>@p.Amount.ToString("N0")</td>
-                        <td dir="ltr">@p.Track</td>
+                        <td>@JalaliDate.Format(p.PaidAt)</td>
+                        <td dir="ltr">
+                            @if (p.RequestId is Guid rid)
+                            {
+                                <a href="@($"installments?requestId={rid}&returnUrl=payments")">@(p.RequestNumber ?? rid.ToString()[..8])</a>
+                            }
+                            else { <span>—</span> }
+                        </td>
+                        <td>@PurposeFa(p.Purpose)</td>
+                        <td>@MethodFa(p.MethodType)</td>
+                        <td>@(p.InstallmentNumber?.ToString() ?? "—")</td>
+                        <td dir="ltr">@p.Amount.ToString("N0")</td>
+                        <td dir="ltr">@(p.PenaltyCalculated > 0 ? p.PenaltyCalculated.ToString("N0") : "—")</td>
+                        <td><span class="badge @StatusBadge(p.Status)">@StatusFa(p.Status)</span></td>
+                        <td>@(p.MethodType == "Cheque" ? ChequeFa(p.ChequeStatus) : "—")</td>
+                        <td dir="ltr" class="small">@(p.TrackingCode ?? "—")</td>
                     </tr>
                 }
             </tbody>
         </table>
     </div>
-</div>
+}
 
 @code {
-    private record Pay(string No, string Date, string Status, long Amount, string Track);
-    private List<Pay> Items = new()
+    [SupplyParameterFromQuery(Name = "requestId")] public Guid? RequestId { get; set; }
+    [SupplyParameterFromQuery(Name = "returnUrl")] public string? ReturnUrl { get; set; }
+
+    bool Loading = true;
+    string? Error;
+    List<PaymentRowDto> Items = new();
+
+    protected override async Task OnInitializedAsync()
     {
-        new("14021202-003", "1403/11/16", "موفق", 74_500_000, "981234567"),
-        new("14021202-003", "1403/10/17", "موفق", 74_500_000, "981234566"),
-        new("14021202-003", "1403/09/18", "موفق", 74_500_000, "981234565"),
-    };
-    protected override void OnInitialized()
-    {
-        if (!Auth.IsAuthenticated) Nav.NavigateTo("login");
+        if (!Auth.IsAuthenticated) { Nav.NavigateTo("login"); return; }
+        try
+        {
+            if (RequestId is Guid rid)
+                Items = await Api.GetRequestPaymentsAsync(rid) ?? new();
+            else if (Auth.PersonId is Guid pid)
+                Items = await Api.GetPersonPaymentsAsync(pid) ?? new();
+        }
+        catch (Exception ex) { Error = ex.Message; }
+        finally { Loading = false; }
     }
+
+    private void GoBack()
+    {
+        if (!string.IsNullOrWhiteSpace(ReturnUrl))
+        {
+            var url = Uri.UnescapeDataString(ReturnUrl).TrimStart('/');
+            if (!url.StartsWith("request/", StringComparison.OrdinalIgnoreCase))
+            {
+                Nav.NavigateTo(url);
+                return;
+            }
+        }
+        if (RequestId is Guid)
+            Nav.NavigateTo("dashboard?tab=requests");
+        else
+            Nav.NavigateTo("dashboard?tab=payments");
+    }
+
+    private static string PurposeFa(string? s) => s switch
+    {
+        "Prepayment" => "پیش‌پرداخت",
+        "Installment" => "قسط",
+        "Penalty" => "جریمه",
+        "Settlement" => "تسویه",
+        "InquiryFee" => "هزینه استعلام",
+        "RemainingCart" => "مانده سبد",
+        _ => s ?? "—"
+    };
+    private static string MethodFa(string? s) => s switch
+    {
+        "Receipt" => "فیش",
+        "Cheque" => "چک",
+        "Pos" => "پوز",
+        "OnlineGateway" => "درگاه اینترنتی",
+        "Cash" => "نقد",
+        "BankTransfer" => "حواله",
+        _ => s ?? "—"
+    };
+    private static string ChequeFa(string? s) => s switch
+    {
+        "AtCashDesk" => "نزد صندوق",
+        "AtBank" => "نزد بانک",
+        "Collected" => "وصول",
+        "Bounced" => "برگشت",
+        "Returned" => "عودت",
+        "Legal" => "حقوقی",
+        _ => s ?? "—"
+    };
+    private static string StatusFa(string? s) => s switch
+    {
+        "Success" => "موفق", "Pending" => "در انتظار", "Failed" => "ناموفق", "Cancelled" => "لغو",
+        _ => s ?? "—"
+    };
+    private static string StatusBadge(string? s) => s switch
+    {
+        "Success" => "bg-success", "Pending" => "bg-warning text-dark", "Failed" or "Cancelled" => "bg-danger",
+        _ => "bg-secondary"
+    };
 }

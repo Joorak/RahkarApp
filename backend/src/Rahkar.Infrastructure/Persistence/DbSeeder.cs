@@ -253,7 +253,11 @@ public static class DbSeeder
                        && await TableExistsAsync(db, "CustomerMessages")
                        && await TableExistsAsync(db, "ContractDocuments")
                        && await TableExistsAsync(db, "ContractTemplates")
-                       && await ColumnExistsAsync(db, "FacilityPlans", "InquiryPackageId");
+                       && await ColumnExistsAsync(db, "FacilityPlans", "InquiryPackageId")
+                       && await ColumnExistsAsync(db, "PaymentTransactions", "PersonId")
+                       && await ColumnExistsAsync(db, "PaymentTransactions", "Purpose")
+                       && await TableExistsAsync(db, "SmsTemplates")
+                       && await ColumnExistsAsync(db, "RequestCollaterals", "SayyadId");
         if (!schemaOk)
         {
             logger.LogWarning(
@@ -558,6 +562,33 @@ public static class DbSeeder
             IsActive = true,
             DisplayOrder = 2
         };
+
+        if (!await db.SmsTemplates.AnyAsync())
+        {
+            db.SmsTemplates.AddRange(
+                new SmsTemplate
+                {
+                    Code = "SMS-INSTALLMENT-DUE",
+                    Title = "یادآوری سررسید قسط",
+                    IsActive = true,
+                    BodyTemplate = "مشتری گرامی {{CustomerName}}، قسط درخواست {{RequestNumber}} در تاریخ {{Today}} سررسید می‌شود. مبلغ: {{Amount}} ریال. {{UserText}}"
+                },
+                new SmsTemplate
+                {
+                    Code = "SMS-REQUEST-STATUS",
+                    Title = "اطلاع‌رسانی وضعیت درخواست",
+                    IsActive = true,
+                    BodyTemplate = "{{CustomerName}} عزیز، وضعیت درخواست {{RequestNumber}} به مرحله {{WizardStep}} تغییر یافت. {{UserText}}"
+                },
+                new SmsTemplate
+                {
+                    Code = "SMS-APPROVED",
+                    Title = "تأیید درخواست",
+                    IsActive = true,
+                    BodyTemplate = "درخواست {{RequestNumber}} تأیید شد. برای ادامه خرید به سامانه مراجعه کنید."
+                });
+        }
+
         db.InquiryPackages.AddRange(pkgStandard, pkgCar);
         await db.SaveChangesAsync();
 
@@ -809,6 +840,7 @@ public static class DbSeeder
             SubmittedAt = now.AddMonths(-4),
             ApprovedAt = now.AddMonths(-4).AddDays(2),
             ContractedAt = now.AddMonths(-4).AddDays(3),
+            CreatedAt = now.AddMonths(-4),
             Notes = "قرارداد جاری — در حال پرداخت اقساط"
         };
         db.FacilityRequests.Add(reqActive);
@@ -847,6 +879,7 @@ public static class DbSeeder
         {
             db.PaymentTransactions.Add(new PaymentTransaction
             {
+                PersonId = customer.Id,
                 RequestId = reqActive.Id,
                 InstallmentId = inst.Id,
                 GatewayId = gateway.Id,
@@ -855,7 +888,11 @@ public static class DbSeeder
                 TrackingCode = inst.PaymentTrackingCode,
                 GatewayRefId = Guid.NewGuid().ToString("N")[..12],
                 Description = $"قسط {inst.InstallmentNumber}",
-                PaidAt = inst.PaidAt
+                PaidAt = inst.PaidAt,
+                Purpose = PaymentPurpose.Installment,
+                MethodType = PaymentMethodType.OnlineGateway,
+                DaysLate = 0,
+                PenaltyCalculated = 0
             });
         }
 
@@ -892,6 +929,7 @@ public static class DbSeeder
             SubmittedAt = now.AddMonths(-10),
             ApprovedAt = now.AddMonths(-10).AddDays(1),
             ContractedAt = now.AddMonths(-10).AddDays(2),
+            CreatedAt = now.AddMonths(-10),
             Notes = "تسویه کامل"
         };
         db.FacilityRequests.Add(reqSettled);
@@ -920,6 +958,7 @@ public static class DbSeeder
         {
             db.PaymentTransactions.Add(new PaymentTransaction
             {
+                PersonId = customer.Id,
                 RequestId = reqSettled.Id,
                 InstallmentId = inst.Id,
                 GatewayId = gateway.Id,
@@ -928,9 +967,30 @@ public static class DbSeeder
                 TrackingCode = inst.PaymentTrackingCode,
                 GatewayRefId = Guid.NewGuid().ToString("N")[..12],
                 Description = $"قسط تسویه‌شده {inst.InstallmentNumber}",
-                PaidAt = inst.PaidAt
+                PaidAt = inst.PaidAt,
+                Purpose = PaymentPurpose.Installment,
+                MethodType = PaymentMethodType.OnlineGateway
             });
         }
+
+        
+        // نمونه پرداخت چکی با وضعیت نزد بانک
+        db.PaymentTransactions.Add(new PaymentTransaction
+        {
+            PersonId = customer.Id,
+            RequestId = reqActive.Id,
+            Amount = 5_000_000,
+            Status = "Success",
+            TrackingCode = "CHQ-DEMO-001",
+            Description = "پیش‌پرداخت با چک",
+            PaidAt = now.AddDays(-20),
+            Purpose = PaymentPurpose.Prepayment,
+            MethodType = PaymentMethodType.Cheque,
+            ChequeStatus = ChequeStatus.AtBank,
+            ChequeNumber = "12345678",
+            ChequeDueDate = DateOnly.FromDateTime(now.AddDays(10)),
+            ChequeBankName = "بانک ملی"
+        });
 
         db.ContractDocuments.Add(new ContractDocument
         {
@@ -963,6 +1023,7 @@ public static class DbSeeder
             InstallmentCount = 24,
             InterestRate = 23,
             SubmittedAt = now.AddDays(-2),
+            CreatedAt = now.AddDays(-2),
             Notes = "استعلام درجه اعتباری خارج از محدوده بسته خودرو"
         };
         db.FacilityRequests.Add(reqCredit);
@@ -1056,6 +1117,7 @@ public static class DbSeeder
             InstallmentCount = 18,
             InterestRate = 26,
             SubmittedAt = now.AddDays(-1),
+            CreatedAt = now.AddDays(-1),
             Notes = "منتظر آپلود تصویر چک صیادی"
         };
         db.FacilityRequests.Add(reqCollateral);

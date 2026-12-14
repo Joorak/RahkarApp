@@ -310,15 +310,37 @@ else
                 }
                 else if (EditingCollateral.Type.Contains("چک"))
                 {
-                    <p class="small text-muted mb-2">بارگذاری تصویر چک صیادی</p>
-                    <div class="mb-2">
-                        <InputFile OnChange="OnChequeInput" class="form-control" accept="image/*,.pdf" />
+                    <p class="small text-muted mb-2">ثبت چک صیادی و استعلام از سامانه صیاد بانک مرکزی</p>
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-6">
+                            <label class="form-label">شناسه صیاد (۱۶ رقم)</label>
+                            <input class="form-control" dir="ltr" maxlength="16" @bind="_sayyadId" placeholder="1234567890123456" />
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label">کد ملی صادرکننده</label>
+                            <input class="form-control" dir="ltr" maxlength="10" @bind="_sayyadIssuerNid" />
+                        </div>
                     </div>
-                    @if (!string.IsNullOrEmpty(EditingCollateral.ChequeFileName))
+                    <div class="mb-2">
+                        <label class="form-label">تصویر چک</label>
+                        <InputFile OnChange="OnChequeInput" class="form-control" accept="image/*,.pdf" />
+                        @if (!string.IsNullOrEmpty(EditingCollateral.ChequeFileName))
+                        {
+                            <div class="small text-success mt-1">✓ @EditingCollateral.ChequeFileName</div>
+                        }
+                    </div>
+                    @if (_sayyadResult is not null)
                     {
-                        <div class="small text-success mt-2">✓ @EditingCollateral.ChequeFileName</div>
+                        <div class="alert @(_sayyadResult.Success?"alert-success":"alert-danger") py-2 small">
+                            <div>وضعیت صیاد: <strong>@_sayyadResult.Status</strong> — @_sayyadResult.Message</div>
+                            @if (_sayyadResult.Success)
+                            {
+                                <div>مبلغ: @_sayyadResult.AmountRial?.ToString("N0") ریال · بانک: @_sayyadResult.BankName · سررسید: @_sayyadResult.DueDate</div>
+                            }
+                        </div>
                     }
-                    <div class="mt-2">
+                    <div class="mt-2 d-flex gap-2 flex-wrap">
+                        <button class="btn btn-sm btn-outline-primary" disabled="@_sayyadBusy" @onclick="InquireSayyad">@(_sayyadBusy?"…":"استعلام صیاد")</button>
                         <button class="btn btn-sm btn-danger" @onclick="SaveCollateralEdit">ذخیره قلم</button>
                         <button class="btn btn-sm btn-link" @onclick="() => EditingCollateral = null">انصراف</button>
                     </div>
@@ -600,20 +622,44 @@ else
 
     private async Task LoadPlansForCategoryAsync()
     {
+        // اگر فقط categoryId آمده، کد گروه را از API بگیر
+        if (CategoryId is Guid cid && string.IsNullOrWhiteSpace(CategoryCode))
+        {
+            var allCats = await Api.GetCategoriesAsync() ?? new();
+            var cat = allCats.FirstOrDefault(c => c.Id == cid);
+            if (cat is not null)
+            {
+                CategoryCode = cat.Code;
+                if (string.IsNullOrWhiteSpace(CategoryTitle))
+                    CategoryTitle = cat.Title;
+            }
+        }
+
         var cats = InputCart.Items.Select(i => i.CategoryCode ?? "").Where(c => c.Length > 0).ToList();
         if (cats.Count == 0 && !string.IsNullOrWhiteSpace(CategoryCode))
             cats = new List<string> { CategoryCode! };
+
         var cartRial = IsFromCart ? InputCart.TotalFinalToman * 10 : ParseApproxGoodsRial();
         var (accepted, rejected) = PlanCatalog.FilterWithReasons(cats, null, cartRial);
-        // در گام انتخاب طرح هنوز استعلام نداریم؛ فقط فیلتر گروه کالا
         FilteredPlanDefs = accepted.Count > 0 ? accepted : PlanCatalog.All.Where(p =>
             cats.Count == 0 || p.AllowedCategoryCodes.Count == 0 ||
             p.AllowedCategoryCodes.Any(c => cats.Contains(c, StringComparer.OrdinalIgnoreCase))).ToList();
         RejectedPlans = rejected;
         Plans = FilteredPlanDefs.Select(p => p.ToDto()).ToList();
-        if (Plans.Count == 0)
+
+        // منبع اصلی API با فیلتر گروه کالا — وقتی categoryId مشخص است لیست کامل بدون فیلتر برنگردد
+        if (CategoryId is Guid catId)
+        {
+            var apiPlans = await Api.GetPlansAsync(catId) ?? new();
+            if (apiPlans.Count > 0)
+                Plans = apiPlans;
+            else if (Plans.Count == 0)
+                Plans = WizardDefaults.DemoPlansForCategories(cats);
+        }
+        else if (Plans.Count == 0)
+        {
             Plans = await Api.GetPlansAsync() ?? WizardDefaults.DemoPlansForCategories(cats);
-        await Task.CompletedTask;
+        }
     }
 
     private long? ParseApproxGoodsRial()
@@ -757,16 +803,32 @@ else
                 return;
             }
         }
-        if (EditingCollateral.Type.Contains("چک") && string.IsNullOrEmpty(EditingCollateral.ChequeFileName))
+        if (EditingCollateral.Type.Contains("چک"))
         {
-            Message = "تصویر چک را بارگذاری کنید.";
-            MsgOk = false;
-            return;
+            if (string.IsNullOrWhiteSpace(_sayyadId) || _sayyadId.Length < 16)
+            {
+                Message = "شناسه صیاد ۱۶ رقمی الزامی است.";
+                MsgOk = false; return;
+            }
+            if (_sayyadResult is null || !_sayyadResult.Success)
+            {
+                Message = "ابتدا استعلام موفق صیاد را انجام دهید.";
+                MsgOk = false; return;
+            }
+            if (_sayyadResult.Status is "Bounced" or "Rejected")
+            {
+                Message = "چک در سامانه صیاد قابل قبول نیست.";
+                MsgOk = false; return;
+            }
+            EditingCollateral.SayyadId = _sayyadId;
+            EditingCollateral.SayyadStatus = _sayyadResult.Status;
+            EditingCollateral.Title = $"چک صیادی {_sayyadId}";
         }
         EditingCollateral.Status = "ثبت‌شده";
         EditingCollateral.Result = "تکمیل";
         EditingCollateral.IsComplete = true;
         EditingCollateral = null;
+        _sayyadResult = null;
         Message = null;
     }
 
@@ -981,7 +1043,41 @@ else
     }
 
 
-    private bool CollateralsComplete => CollateralRows.Count > 0 && CollateralRows.All(c => c.IsComplete);
+
+    private string _sayyadId = "";
+    private string _sayyadIssuerNid = "";
+    private bool _sayyadBusy;
+    private SayyadInquiryDto? _sayyadResult;
+
+    private async Task InquireSayyad()
+    {
+        _sayyadBusy = true;
+        _sayyadResult = null;
+        Message = null;
+        try
+        {
+            _sayyadResult = await Api.SayyadInquireAsync(new { sayyadId = _sayyadId, nationalId = _sayyadIssuerNid });
+            if (_sayyadResult is null)
+            {
+                Message = "خطا در ارتباط با صیاد";
+                MsgOk = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            Message = ex.Message;
+            MsgOk = false;
+        }
+        finally
+        {
+            _sayyadBusy = false;
+        }
+    }
+
+    private bool CollateralsComplete =>
+        CollateralRows.Count > 0 && CollateralRows.All(c =>
+            c.IsComplete &&
+            (!c.Type.Contains("چک") || (!string.IsNullOrEmpty(c.SayyadId) && c.SayyadStatus is "Accepted" or "Registered" or "Inquired")));
     private bool DocumentsComplete => PlanDocuments.Count == 0 || PlanDocuments.Where(d => d.IsMandatory).All(d => d.Uploaded);
 
     private void GoStep(int step) { Message = null; CurrentStep = step; }

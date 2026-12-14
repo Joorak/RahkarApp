@@ -18,7 +18,7 @@
             <button type="button" class="side-link @(Section=="requests"?"active":"")" @onclick='() => Section = "requests"'>
                 <i class="fa-solid fa-file-lines"></i> درخواست‌ها
             </button>
-            <button type="button" class="side-link @(Section=="payments"?"active":"")" @onclick='() => Section = "payments"'>
+            <button type="button" class="side-link @(Section=="payments"?"active":"")" @onclick="OpenPayments">
                 <i class="fa-solid fa-money-bill-wave"></i> پرداخت‌ها
             </button>
             <button type="button" class="side-link @(Section=="messages"?"active":"")" @onclick='() => Section = "messages"'>
@@ -110,7 +110,7 @@
                                         else if (r.Status is "Active" or "Contracted" or "Settled")
                                         {
                                             <a class="btn btn-sm btn-outline-primary" href="@($"installments?requestId={r.Id}&returnUrl=dashboard?tab=requests")">جدول اقساط</a>
-                                            <a class="btn btn-sm btn-outline-secondary" href="payments">پرداخت‌های قرارداد</a>
+                                            <a class="btn btn-sm btn-outline-secondary" href="@($"payments?requestId={r.Id}&returnUrl=dashboard?tab=requests")">پرداخت‌های قرارداد</a>
                                             <a class="btn btn-sm btn-outline-danger" href="@($"contract/print/{r.Id}")">چاپ قرارداد</a>
                                         }
                                         else
@@ -154,6 +154,60 @@
                 </div>
             }
         }
+
+        else if (Section == "payments")
+        {
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="mb-0">پرداخت‌های من</h5>
+                <a class="btn btn-sm btn-outline-primary" href="payments">مشاهده کامل</a>
+            </div>
+            @if (_allPaymentsLoading)
+            {
+                <div class="text-muted">در حال بارگذاری…</div>
+            }
+            else if (_allPayments is null || _allPayments.Count == 0)
+            {
+                <div class="text-muted">پرداختی ثبت نشده است.</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>تاریخ</th>
+                                <th>درخواست</th>
+                                <th>بابت</th>
+                                <th>روش</th>
+                                <th>مبلغ</th>
+                                <th>وضعیت</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var pay in _allPayments.Take(30))
+                            {
+                                <tr>
+                                    <td>@JalaliDate.Format(pay.PaidAt)</td>
+                                    <td dir="ltr">@(pay.RequestNumber ?? "—")</td>
+                                    <td>@PurposeFa(pay.Purpose)</td>
+                                    <td>@MethodFa(pay.MethodType)</td>
+                                    <td dir="ltr">@pay.Amount.ToString("N0")</td>
+                                    <td><span class="badge @(pay.Status=="Success"?"bg-success":"bg-secondary")">@(pay.Status=="Success"?"موفق":pay.Status)</span></td>
+                                    <td>
+                                        @if (pay.RequestId is Guid rid)
+                                        {
+                                            <a class="btn btn-sm btn-outline-secondary" href="@($"installments?requestId={rid}&returnUrl=dashboard?tab=payments")">اقساط</a>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+
         else if (Section == "contracts")
         {
             <h5 class="mb-3">قراردادها و اطلاعات مالی</h5>
@@ -414,6 +468,8 @@
     private Guid? SelectedContractId;
     private List<InstallmentRowDto>? Installments;
     private List<PaymentRowDto>? Payments;
+    private List<PaymentRowDto>? _allPayments;
+    private bool _allPaymentsLoading;
 
     protected override async Task OnInitializedAsync()
     {
@@ -443,6 +499,7 @@
 
         if (Section == "profile") await LoadProfile();
         if (Section == "contracts") await LoadContracts();
+        if (Section == "payments") await LoadAllPayments();
     }
 
     private async Task OpenProfile()
@@ -569,6 +626,35 @@
         };
         return $"request/{r.Id}?step={step}";
     }
+
+
+    private async Task OpenPayments()
+    {
+        Section = "payments";
+        await LoadAllPayments();
+    }
+
+    private async Task LoadAllPayments()
+    {
+        if (Auth.PersonId is not Guid pid) { _allPayments = new(); return; }
+        _allPaymentsLoading = true;
+        try { _allPayments = await Api.GetPersonPaymentsAsync(pid) ?? new(); }
+        catch { _allPayments = new(); }
+        finally { _allPaymentsLoading = false; }
+    }
+
+    private static string PurposeFa(string? s) => s switch
+    {
+        "Prepayment" => "پیش‌پرداخت", "Installment" => "قسط", "Penalty" => "جریمه",
+        "Settlement" => "تسویه", "InquiryFee" => "استعلام", "RemainingCart" => "مانده سبد",
+        _ => s ?? "—"
+    };
+    private static string MethodFa(string? s) => s switch
+    {
+        "Receipt" => "فیش", "Cheque" => "چک", "Pos" => "پوز",
+        "OnlineGateway" => "درگاه", "Cash" => "نقد", "BankTransfer" => "حواله",
+        _ => s ?? "—"
+    };
 
     private static string StatusFa(string? s) => s switch
     {

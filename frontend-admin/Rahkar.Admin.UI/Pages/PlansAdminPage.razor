@@ -2,117 +2,191 @@
 @layout AdminLayout
 @inject AdminApiClient Api
 
-<h4 class="mb-3">تعریف طرح‌های تسهیلات</h4>
-<p class="small text-muted">
-    اعتبارسنجی از طریق <strong>بسته</strong> انتخاب می‌شود. مدارک و تضامین با گروه/تراز (GroupCode + Weight) تعریف می‌شوند.
-</p>
-
+<div class="admin-page-title">طرح‌های تسهیلات</div>
 <div class="row g-3">
     <div class="col-lg-5">
         <div class="card p-3">
-            <h6>طرح جدید</h6>
-            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="Code" />
-            <input class="form-control mb-2" placeholder="عنوان" @bind="Title" />
-            <textarea class="form-control mb-2" rows="2" @bind="Description"></textarea>
+            <h6>@(EditId is null ? "طرح جدید" : "ویرایش طرح")</h6>
+            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="_code" />
+            <input class="form-control mb-2" placeholder="عنوان داخلی" @bind="_title" />
+            <input class="form-control mb-2" placeholder="عنوان نمایشی مشتری" @bind="_customerTitle" />
+            <textarea class="form-control mb-2" rows="2" placeholder="توضیحات" @bind="_desc"></textarea>
             <div class="row g-2 mb-2">
-                <div class="col-6"><input type="number" class="form-control" placeholder="نرخ %" @bind="Rate" /></div>
-                <div class="col-6"><input type="number" class="form-control" placeholder="سقف مبلغ" @bind="MaxAmount" /></div>
-                <div class="col-6"><input type="number" class="form-control" placeholder="حداقل اقساط" @bind="MinInst" /></div>
-                <div class="col-6"><input type="number" class="form-control" placeholder="حداکثر اقساط" @bind="MaxInst" /></div>
+                <div class="col-6"><label class="small">نرخ اول %</label><input type="number" class="form-control" @bind="_rate" /></div>
+                <div class="col-6"><label class="small">نرخ دوم %</label><input type="number" class="form-control" @bind="_rate2" /></div>
+                <div class="col-6"><label class="small">نرخ جریمه %</label><input type="number" class="form-control" @bind="_penaltyRate" /></div>
+                <div class="col-6"><label class="small">رندینگ قسط</label><input type="number" class="form-control" @bind="_rounding" /></div>
+                <div class="col-6"><label class="small">سقف ریالی</label><input type="number" class="form-control" @bind="_maxAmount" /></div>
+                <div class="col-6"><label class="small">حداکثر % فاکتور</label><input type="number" class="form-control" @bind="_maxPct" /></div>
+                <div class="col-6"><label class="small">حداقل اقساط</label><input type="number" class="form-control" @bind="_minInst" /></div>
+                <div class="col-6"><label class="small">حداکثر اقساط</label><input type="number" class="form-control" @bind="_maxInst" /></div>
             </div>
-            <label class="small">گروه کالای مجاز (CSV)</label>
-            <input class="form-control mb-2" dir="ltr" placeholder="HOME یا CAR-DOM" @bind="Categories" />
-            <label class="small">بسته اعتبارسنجی</label>
-            <select class="form-select mb-2" @bind="PackageCode">
-                <option value="PKG-STANDARD">PKG-STANDARD — استاندارد</option>
-                <option value="PKG-CAR">PKG-CAR — خودرو</option>
+            <label class="small">گروه کالا (خالی=همه) — CSV کد</label>
+            <input class="form-control mb-2" dir="ltr" placeholder="HOME,DIGITAL" @bind="_cats" />
+            <label class="small">پکیج اعتبارسنجی</label>
+            <select class="form-select mb-2" @bind="_packageId">
+                <option value="">— انتخاب —</option>
+                @if (Packages is not null)
+                {
+                    @foreach (var pkg in Packages)
+                    {
+                        <option value="@pkg.Id">@pkg.Title</option>
+                    }
+                }
             </select>
-            <label class="small">اساس مبلغ</label>
-            <select class="form-select mb-2" @bind="AmountBasis">
-                <option value="PercentageOfGoods">درصدی از کالا</option>
-                <option value="FixedRange">بازه ثابت</option>
-                <option value="Negotiable">توافقی</option>
-            </select>
-            <label class="small">تضامین: نوع|گروه|وزن|تعداد|شرط</label>
-            <textarea class="form-control mb-2" rows="2" @bind="CollateralsText"
-                      placeholder="چک صیادی|A|1|1|"></textarea>
-            <label class="small">مدارک: عنوان|گروه|وزن|الزامی</label>
-            <textarea class="form-control mb-2" rows="2" @bind="DocsText"
-                      placeholder="کارت ملی|A|1|true&#10;فیش حقوق|B|2|false"></textarea>
-            <label class="small">حداقل گروه مدرک: گروه|تعداد</label>
-            <input class="form-control mb-2" @bind="DocGroupReq" placeholder="A|1 ; B|1" />
-            <button class="btn btn-danger" disabled="@Busy" @onclick="Save">ذخیره</button>
-            @if (!string.IsNullOrEmpty(Msg)) { <div class="small mt-2">@Msg</div> }
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="act" @bind="_active" />
+                <label class="form-check-label" for="act">فعال</label>
+            </div>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="exp" @bind="_requiresExpert" />
+                <label class="form-check-label" for="exp">نیاز به تأیید کارشناس</label>
+            </div>
+            @if (_requiresExpert)
+            {
+                <label class="small">مهلت بررسی (روز)</label>
+                <input type="number" class="form-control mb-2" @bind="_humanDays" />
+            }
+            <label class="small">قوانین تضامین (JSON)</label>
+            <textarea class="form-control mb-2" rows="2" @bind="_collateralJson"></textarea>
+            <label class="small">قالب قرارداد</label>
+            <textarea class="form-control mb-2" rows="2" @bind="_contractBody"></textarea>
+            @if (!string.IsNullOrEmpty(_msg))
+            {
+                <div class="alert @(_ok ? "alert-success" : "alert-danger") py-2">@_msg</div>
+            }
+            <div class="d-flex gap-2">
+                <button class="btn btn-danger" disabled="@_busy" @onclick="Save">ذخیره</button>
+                @if (EditId is not null)
+                {
+                    <button class="btn btn-outline-secondary" @onclick="ClearEdit">انصراف</button>
+                }
+            </div>
         </div>
     </div>
+
     <div class="col-lg-7">
-        @foreach (var p in Items ?? new())
-        {
-            <div class="card p-3 mb-2">
-                <strong class="text-danger">@p.Title</strong>
-                <span class="badge bg-light text-dark border" dir="ltr">@p.Code</span>
-                <div class="small text-muted">@p.Description</div>
-                <div class="small">نرخ @(p.InterestRate)% · اقساط @p.MinInstallments–@p.MaxInstallments</div>
-                <div class="small text-secondary">بسته: @PackageCode · گروه: @Categories</div>
+        <div class="card p-3">
+            <div class="d-flex justify-content-between mb-2">
+                <h6 class="mb-0">فهرست طرح‌ها</h6>
+                <Button Size="Size.ExtraSmall" Color="Color.Secondary" Icon="fa-solid fa-rotate" OnClick="Load">بروزرسانی</Button>
             </div>
-        }
+            <Table TItem="PlanDto" Items="Plans" IsBordered="true" IsStriped="true" ShowToolbar="true" ShowColumnList="true"
+                  >
+                <TableColumns>
+                    <TableColumn @bind-Field="@context.Code" Text="کد" Sortable="true" Filterable="true" />
+                    <TableColumn @bind-Field="@context.Title" Text="عنوان" Sortable="true" Filterable="true" />
+                    <TableColumn @bind-Field="@context.InterestRate" Text="نرخ" Sortable="true" />
+                    <TableColumn @bind-Field="@context.MaxAmount" Text="سقف">
+                        <Template Context="v">@((v.Value)?.ToString("N0") ?? "—")</Template>
+                    </TableColumn>
+                    <TableColumn @bind-Field="@context.IsActive" Text="فعال">
+                        <Template Context="v">@(v.Value ? "بله" : "خیر")</Template>
+                    </TableColumn>
+                    <TableColumn @bind-Field="@context.Id" Text="عملیات">
+                        <Template Context="v">
+                            @{
+                                var plan = Plans?.FirstOrDefault(x => x.Id == v.Value);
+                            }
+                            @if (plan is not null)
+                            {
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(plan)">ویرایش</button>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="() => Toggle(plan)">فعال/غیرفعال</button>
+                            }
+                        </Template>
+                    </TableColumn>
+                </TableColumns>
+            </Table>
+        </div>
     </div>
 </div>
 
 @code {
-    List<PlanDto>? Items;
-    string Code = "", Title = "", Description = "", Categories = "HOME";
-    string PackageCode = "PKG-STANDARD", AmountBasis = "PercentageOfGoods";
-    string CollateralsText = "چک صیادی|A|1|1|";
-    string DocsText = "کارت ملی|A|1|true\nشناسنامه|A|1|false\nفیش حقوق|B|2|false";
-    string DocGroupReq = "A|1;B|1";
-    decimal? Rate = 26, MaxAmount;
-    int? MinInst = 12, MaxInst = 36;
-    bool Busy;
-    string? Msg;
+    List<PlanDto>? Plans = new();
+    List<PackageDto>? Packages;
+    Guid? EditId;
+    string _code = "", _title = "", _customerTitle = "", _desc = "", _cats = "", _penaltyMode = "DeductFromDeposit", _contractBody = "", _collateralJson = "";
+    string _packageId = "";
+    decimal? _rate = 23, _rate2 = 18, _penaltyRate = 6, _maxAmount, _maxPct = 70;
+    int _rounding = 0, _minInst = 6, _maxInst = 36, _humanDays = 3;
+    bool _active = true, _requiresExpert = true, _busy, _ok;
+    string? _msg;
 
     protected override async Task OnInitializedAsync()
     {
-        try { Items = await Api.GetPlansAsync() ?? Demo(); }
-        catch { Items = Demo(); }
+        await Load();
+        Packages = await Api.GetPackagesAsync() ?? new();
     }
 
-    static List<PlanDto> Demo() =>
-    [
-        new(Guid.NewGuid(), "HOME-12-36", "لوازم خانگی - ۱۲ تا ۳۶ ماهه", "تا ۷۰٪ فاکتور", 26, true, false, 2_000_000_000m, 70, 12, 36, "چک صیادی", null),
-        new(Guid.NewGuid(), "CAR-USED", "خودرو کارکرده", "بسته خودرو", 23, true, false, 5_000_000_000m, 50, 12, 36, "۲ ضامن + سند", null)
-    ];
+    async Task Load() => Plans = await Api.GetPlansAsync() ?? new();
+
+    void ClearEdit()
+    {
+        EditId = null;
+        _code = _title = _customerTitle = _desc = _cats = _contractBody = _collateralJson = "";
+        _packageId = "";
+        _msg = null;
+    }
+
+    void Edit(PlanDto p)
+    {
+        EditId = p.Id;
+        _code = p.Code ?? "";
+        _title = p.Title ?? "";
+        _customerTitle = p.CustomerDisplayTitle ?? "";
+        _desc = p.Description ?? "";
+        _rate = p.InterestRate;
+        _rate2 = p.InterestRateSecondary;
+        _penaltyRate = p.PenaltyRate;
+        _maxAmount = p.MaxAmount;
+        _maxPct = p.MaxPercentageOfInvoice;
+        _minInst = p.MinInstallments ?? 6;
+        _maxInst = p.MaxInstallments ?? 36;
+        _cats = p.AllowedCategoryCodes ?? "";
+        _packageId = p.InquiryPackageId?.ToString() ?? "";
+        _humanDays = p.HumanReviewDays;
+        _requiresExpert = p.HumanReviewDays > 0;
+        _active = p.IsActive;
+    }
 
     async Task Save()
     {
-        if (string.IsNullOrWhiteSpace(Title)) { Msg = "عنوان الزامی"; return; }
-        Busy = true;
-        try
+        _busy = true; _msg = null;
+        var body = new
         {
-            var (ok, m) = await Api.CreatePlanAsync(new
-            {
-                code = Code,
-                title = Title,
-                description = Description,
-                interestRate = Rate,
-                maxAmount = MaxAmount,
-                minInstallments = MinInst,
-                maxInstallments = MaxInst,
-                allowedCategoryCodes = Categories,
-                inquiryPackageCode = PackageCode,
-                amountBasis = AmountBasis,
-                collateralsText = CollateralsText,
-                documentsText = DocsText,
-                documentGroupRequirements = DocGroupReq
-            });
-            Msg = ok ? "ذخیره شد" : m;
-        }
-        catch
-        {
-            Items ??= new();
-            Items.Insert(0, new(Guid.NewGuid(), Code, Title, Description, Rate, true, false, MaxAmount, null, MinInst, MaxInst, "گروه/بسته", null));
-            Msg = "در لیست محلی ذخیره شد (بسته=" + PackageCode + ")";
-        }
-        finally { Busy = false; }
+            code = _code,
+            title = _title,
+            customerDisplayTitle = _customerTitle,
+            description = _desc,
+            interestRate = _rate,
+            interestRateSecondary = _rate2,
+            penaltyRate = _penaltyRate,
+            installmentRoundingDigits = _rounding,
+            maxAmount = _maxAmount,
+            maxPercentageOfInvoice = _maxPct,
+            minInstallments = _minInst,
+            maxInstallments = _maxInst,
+            allowedCategoryCodes = _cats,
+            inquiryPackageId = Guid.TryParse(_packageId, out var pid) ? pid : (Guid?)null,
+            penaltyCollectionMode = _penaltyMode,
+            requiresExpertApproval = _requiresExpert,
+            humanReviewDays = _requiresExpert ? _humanDays : 0,
+            isActive = _active,
+            contractTemplateBody = _contractBody,
+            collateralRulesJson = _collateralJson
+        };
+        var (ok, msg) = EditId is Guid id
+            ? await Api.PutAsync($"/api/admin/plans/{id}", body)
+            : await Api.CreatePlanAsync(body);
+        _ok = ok;
+        _msg = ok ? "ذخیره شد" : msg;
+        _busy = false;
+        if (ok) { ClearEdit(); await Load(); }
+    }
+
+    async Task Toggle(PlanDto p)
+    {
+        await Api.PostAsync($"/api/admin/plans/{p.Id}/toggle", new { });
+        await Load();
     }
 }

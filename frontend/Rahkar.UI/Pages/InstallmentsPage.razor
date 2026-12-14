@@ -97,6 +97,11 @@ else
         </div>
     </div>
 
+    @if (!string.IsNullOrEmpty(PayMessage))
+    {
+        <div class="alert @(PayOk?"alert-success":"alert-danger") py-2">@PayMessage</div>
+    }
+
     @if (Rows is null || Rows.Count == 0)
     {
         <div class="alert alert-light border">برای این درخواست هنوز قسطی در پایگاه داده ثبت نشده است.</div>
@@ -115,6 +120,7 @@ else
                         <th>پرداخت‌شده</th>
                         <th>جریمه</th>
                         <th>وضعیت</th>
+                        <th>عملیات</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -129,6 +135,16 @@ else
                             <td dir="ltr">@r.PaidAmount.ToString("N0")</td>
                             <td dir="ltr">@r.PenaltyAmount.ToString("N0")</td>
                             <td><span class="badge @BadgeClass(r)">@StatusLabel(r)</span></td>
+                            <td>
+                                @if (!IsPaid(r))
+                                {
+                                    <button type="button" class="btn btn-sm btn-danger" disabled="@(_payingId==r.Id)"
+                                            @onclick="() => PayInstallment(r)">
+                                        @(_payingId==r.Id ? "…" : "پرداخت")
+                                    </button>
+                                }
+                                else { <span class="text-muted small">—</span> }
+                            </td>
                         </tr>
                     }
                 </tbody>
@@ -140,6 +156,7 @@ else
                         <th dir="ltr">@TotalInterest.ToString("N0")</th>
                         <th dir="ltr">@PaidToDate.ToString("N0")</th>
                         <th dir="ltr">@Rows.Sum(x => x.PenaltyAmount).ToString("N0")</th>
+                        <th></th>
                         <th></th>
                     </tr>
                 </tfoot>
@@ -177,6 +194,9 @@ else
 
     bool Loading = true;
     string? Error;
+    Guid? _payingId;
+    string? PayMessage;
+    bool PayOk;
     string? RequestNumber;
     List<InstallmentRowDto>? Rows;
     List<ContractDto>? Contracts;
@@ -302,6 +322,47 @@ else
             }
         }
         Nav.NavigateTo("dashboard?tab=requests");
+    }
+
+
+    private static bool IsPaid(InstallmentRowDto i) =>
+        string.Equals(i.Status, "Paid", StringComparison.OrdinalIgnoreCase)
+        || (i.PaidAmount >= i.TotalAmount && i.TotalAmount > 0);
+
+    private async Task PayInstallment(InstallmentRowDto row)
+    {
+        if (RequestId is null) return;
+        _payingId = row.Id;
+        PayMessage = null;
+        try
+        {
+            var preview = await Api.GetInstallmentPayPreviewAsync(row.Id);
+            var amount = preview?.Payable ?? Math.Max(0, row.TotalAmount - row.PaidAmount);
+            var result = await Api.PayInstallmentAsync(row.Id, new
+            {
+                amount,
+                methodType = "OnlineGateway",
+                description = $"پرداخت قسط {row.InstallmentNumber}"
+            });
+            if (result is null)
+            {
+                PayMessage = "پرداخت ناموفق بود.";
+                PayOk = false;
+            }
+            else
+            {
+                PayMessage = $"پرداخت موفق — پیگیری {result.Track} · مبلغ {result.PayAmount:N0} ریال" +
+                             (result.AppliedPenalty > 0 ? $" (شامل جریمه {result.AppliedPenalty:N0})" : "");
+                PayOk = true;
+                await LoadAll(RequestId.Value);
+            }
+        }
+        catch (Exception ex)
+        {
+            PayMessage = ex.Message;
+            PayOk = false;
+        }
+        finally { _payingId = null; }
     }
 
     private static string StatusLabel(InstallmentRowDto i)

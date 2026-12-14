@@ -1,0 +1,50 @@
+@page "/sms-templates"
+@layout AdminLayout
+@inject AdminApiClient Api
+
+<h4 class="mb-3">الگوی متن پیامک</h4>
+<p class="small text-muted">توکن‌ها: <code>&#123;&#123;CustomerName&#125;&#125;</code> <code>&#123;&#123;RequestNumber&#125;&#125;</code> <code>&#123;&#123;Today&#125;&#125;</code> <code>&#123;&#123;UserText&#125;&#125;</code> <code>&#123;&#123;WizardStep&#125;&#125;</code> <code>&#123;&#123;Amount&#125;&#125;</code></p>
+<div class="row g-3">
+    <div class="col-md-5">
+        <div class="card p-3">
+            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="_code" />
+            <input class="form-control mb-2" placeholder="عنوان" @bind="_title" />
+            <textarea class="form-control mb-2" rows="5" @bind="_body"></textarea>
+            <div class="form-check mb-2"><input type="checkbox" class="form-check-input" @bind="_active" id="sa"/><label class="form-check-label" for="sa">فعال</label></div>
+            <button class="btn btn-danger w-100" @onclick="Save">ذخیره</button>
+            @if(_msg!=null){<div class="small mt-2">@_msg</div>}
+        </div>
+    </div>
+    <div class="col-md-7">
+        <div class="card p-3">
+            @if (Items!=null)
+            {
+                @foreach (var t in Items)
+                {
+                    <div class="border rounded p-2 mb-2">
+                        <div class="d-flex justify-content-between">
+                            <strong>@t.Title</strong>
+                            <span class="badge @(t.IsActive?"bg-success":"bg-secondary")">@(t.IsActive?"فعال":"—")</span>
+                        </div>
+                        <div class="small text-muted" dir="ltr">@t.Code</div>
+                        <div class="small mt-1" style="white-space:pre-wrap">@t.BodyTemplate</div>
+                        <button class="btn btn-sm btn-outline-primary mt-1" @onclick="() => Edit(t)">ویرایش</button>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+</div>
+@code {
+    List<SmsTemplateDto>? Items; Guid? _id;
+    string _code="", _title="", _body=""; bool _active=true; string? _msg;
+    protected override async Task OnInitializedAsync() => Items = await Api.GetSmsTemplatesAsync() ?? new();
+    void Edit(SmsTemplateDto t) { _id=t.Id; _code=t.Code??""; _title=t.Title??""; _body=t.BodyTemplate??""; _active=t.IsActive; }
+    async Task Save()
+    {
+        object body = new { code=_code, title=_title, bodyTemplate=_body, isActive=_active };
+        var (ok,msg) = _id is Guid id ? await Api.PutAsync($"/api/admin/sms-templates/{id}", body) : await Api.PostAsync("/api/admin/sms-templates", body);
+        _msg = ok?"ذخیره شد":msg;
+        if (ok) { _id=null; Items = await Api.GetSmsTemplatesAsync() ?? new(); }
+    }
+}

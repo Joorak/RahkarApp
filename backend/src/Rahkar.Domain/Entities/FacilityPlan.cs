@@ -13,6 +13,8 @@ public class FacilityPlan : BaseEntity
 {
     public string Code { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
+    /// <summary>عنوان نمایشی برای مشتری (در ویزارد)</summary>
+    public string? CustomerDisplayTitle { get; set; }
     public string? Description { get; set; }
 
     public bool IsActive { get; set; } = true;
@@ -27,6 +29,14 @@ public class FacilityPlan : BaseEntity
     public decimal? MaxPercentageOfInvoice { get; set; }
 
     public decimal? InterestRate { get; set; }
+    /// <summary>نرخ دوم / واقعی تسهیلات (برای کارمزد مابه‌التفاوت)</summary>
+    public decimal? InterestRateSecondary { get; set; }
+    /// <summary>نرخ جریمه تأخیر اقساط (درصد سالانه یا پارامتر فرمول)</summary>
+    public decimal? PenaltyRate { get; set; }
+    /// <summary>تعداد ارقام رندینگ مبلغ قسط (مثلاً 0=ریال کامل، -3=هزار ریال)</summary>
+    public int InstallmentRoundingDigits { get; set; } = 0;
+    /// <summary>DeductFromDeposit | SeparateInvoice | AddToNextInstallment</summary>
+    public string PenaltyCollectionMode { get; set; } = "DeductFromDeposit";
     public bool IsNegotiableRate { get; set; }
 
     public int? MinInstallments { get; set; }
@@ -50,6 +60,18 @@ public class FacilityPlan : BaseEntity
     /// 0 = بدون بررسی انسانی؛ &gt;0 = ارجاع به کارشناس.
     /// </summary>
     public int HumanReviewDays { get; set; } = 3;
+    /// <summary>نیاز به تأیید کارشناس (هم‌ارز HumanReviewDays &gt; 0)</summary>
+    public bool RequiresExpertApproval { get; set; } = true;
+    /// <summary>TemplateFile | HtmlTemplate | ExternalReportDesigner</summary>
+    public string ContractPrintMode { get; set; } = "HtmlTemplate";
+    /// <summary>مسیر فایل گزارش / شناسه Report Designer</summary>
+    public string? ContractReportPath { get; set; }
+    /// <summary>متن قالب قرارداد با توکن‌های {{CustomerName}} و ...</summary>
+    public string? ContractTemplateBody { get; set; }
+    /// <summary>قواعد ترکیبی تضامین به‌صورت JSON (OR/AND سطح بالا)</summary>
+    public string? CollateralRulesJson { get; set; }
+    /// <summary>قواعد ترکیبی مدارک به‌صورت JSON</summary>
+    public string? DocumentRulesJson { get; set; }
 
     // —— سیاست گروه‌های مدرک ——
     public RequirementGroupMode DocumentGroupMode { get; set; } = RequirementGroupMode.PerGroupMinCount;
@@ -90,6 +112,12 @@ public class PlanRequiredCollateral : BaseEntity
     public string? Conditions { get; set; }
     public long? MinAmountRial { get; set; }
     public long? MaxAmountRial { get; set; }
+    /// <summary>ضریب ارزش نسبت به اصل+فرع تسهیلات (مثلاً 1.2 = ۱۲۰٪)</summary>
+    public decimal? MultiplierOfFacility { get; set; }
+    /// <summary>برای ضامن: پکیج اعتبارسنجی الزامی</summary>
+    public Guid? RequiredInquiryPackageId { get; set; }
+    /// <summary>کد گزینه جایگزین در گروه OR (اقلام با یک AlternativeGroupCode جایگزین هم‌دیگرند)</summary>
+    public string? AlternativeGroupCode { get; set; }
 
     /// <summary>راهنمای بصری (URL تصویر/ویدئو یا کلید محتوا)</summary>
     public string? GuidanceMediaUrl { get; set; }

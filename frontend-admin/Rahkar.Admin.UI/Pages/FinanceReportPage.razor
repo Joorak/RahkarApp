@@ -1,6 +1,19 @@
 @page "/reports/finance"
+@page "/finance"
 @layout AdminLayout
+@inject AdminApiClient Api
 
+
+@* KPI از API خلاصه مالی *@
+@if (_sum is not null)
+{
+    <div class="row g-2 mb-3">
+        <div class="col-md-3"><div class="card p-3"><div class="small text-muted">جمع تسهیلات</div><div class="fs-5 fw-bold">@_sum.TotalFacility.ToString("N0")</div></div></div>
+        <div class="col-md-3"><div class="card p-3"><div class="small text-muted">معوقات</div><div class="fs-5 fw-bold text-danger">@_sum.OverdueAmount.ToString("N0")</div></div></div>
+        <div class="col-md-3"><div class="card p-3"><div class="small text-muted">واریزی‌ها</div><div class="fs-5 fw-bold text-success">@_sum.PaidAmount.ToString("N0")</div></div></div>
+        <div class="col-md-3"><div class="card p-3"><div class="small text-muted">سررسید ماه</div><div class="fs-5 fw-bold">@_sum.DueThisMonth.ToString("N0")</div></div></div>
+    </div>
+}
 <h4 class="mb-3">گزارش‌های مالی</h4>
 
 @* ========== فیلترها ========== *@
@@ -464,6 +477,12 @@ else
 </style>
 
 @code {
+    FinanceSummaryDto? _sum;
+    protected override async Task OnInitializedAsync()
+    {
+        try { _sum = await Api.GetFinanceSummaryAsync(); } catch { }
+    }
+
     sealed class InstallmentRow
     {
         public string Contract { get; set; } = "";

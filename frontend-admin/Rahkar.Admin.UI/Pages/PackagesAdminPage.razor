@@ -2,97 +2,52 @@
 @layout AdminLayout
 @inject AdminApiClient Api
 
-<h4 class="mb-3">بسته‌های اعتبارسنجی</h4>
-<p class="small text-muted">
-    هر بسته شامل چند استعلام و چند قاعده خروجی است. هر طرح دقیقاً یک بسته را انتخاب می‌کند.
-</p>
-
+<h4 class="mb-3">پکیج اعتبارسنجی</h4>
 <div class="row g-3">
-    <div class="col-lg-5">
+    <div class="col-md-4">
         <div class="card p-3">
-            <h6>بسته جدید</h6>
-            <input class="form-control mb-2" placeholder="کد بسته" dir="ltr" @bind="Code" />
-            <input class="form-control mb-2" placeholder="عنوان" @bind="Title" />
-            <textarea class="form-control mb-2" rows="2" @bind="Description" placeholder="توضیح"></textarea>
-            <label class="small">کدهای استعلام (CSV)</label>
-            <input class="form-control mb-2" dir="ltr" @bind="InquiryCodes" placeholder="CIVIL_REGISTRY,SHAHKAR,CREDIT_GRADE" />
-            <label class="small">قواعد: InquiryCode|OutputKey|Op|Value</label>
-            <textarea class="form-control mb-2" rows="4" dir="ltr" @bind="RulesText"
-                      placeholder="CREDIT_GRADE|grade|>=|B&#10;FACILITY_SUMMARY|OverdueCount|<=|3"></textarea>
-            <button class="btn btn-danger" disabled="@Busy" @onclick="Save">ذخیره بسته</button>
-            @if (!string.IsNullOrEmpty(Msg))
+            <h6>پکیج جدید</h6>
+            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="_code" />
+            <input class="form-control mb-2" placeholder="عنوان" @bind="_title" />
+            <input class="form-control mb-2" placeholder="عنوان مشتری" @bind="_cust" />
+            <textarea class="form-control mb-2" @bind="_desc" rows="2"></textarea>
+            <div class="form-check mb-2"><input type="checkbox" class="form-check-input" @bind="_active" id="pa" /><label for="pa" class="form-check-label">فعال</label></div>
+            <button class="btn btn-danger w-100" @onclick="Save">ذخیره</button>
+            @if (_msg!=null){<div class="small mt-2">@_msg</div>}
+        </div>
+    </div>
+    <div class="col-md-8">
+        <div class="card p-3">
+            <button class="btn btn-sm btn-outline-secondary mb-2" @onclick="Load">بروزرسانی</button>
+            @if (Items!=null)
             {
-                <div class="small mt-2">@Msg</div>
+                <table class="table table-sm">
+                    <thead><tr><th>کد</th><th>عنوان</th><th>ترتیب</th><th>وضعیت</th></tr></thead>
+                    <tbody>
+                    @foreach (var p in Items)
+                    {
+                        <tr>
+                            <td dir="ltr">@p.Code</td>
+                            <td>@p.Title</td>
+                            <td>@p.DisplayOrder</td>
+                            <td><span class="badge @(p.IsActive?"bg-success":"bg-secondary")">@(p.IsActive?"فعال":"—")</span></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+                <p class="small text-muted mb-0">استعلام‌ها و قواعد خروجی هر پکیج از API جزئیات <code>/api/admin/packages/&#123;id&#125;</code> قابل دریافت است. قواعد مجاز خروجی در <code>InquiryPackageRule</code> ذخیره می‌شوند.</p>
             }
         </div>
     </div>
-    <div class="col-lg-7">
-        @foreach (var p in Items)
-        {
-            <div class="card p-3 mb-2">
-                <div class="d-flex justify-content-between">
-                    <strong class="text-danger">@p.Title</strong>
-                    <span class="badge bg-light text-dark border" dir="ltr">@p.Code</span>
-                </div>
-                <div class="small text-muted">@p.Description</div>
-                <div class="small mt-1">استعلام‌ها: <span dir="ltr">@p.InquiryCodes</span></div>
-                <div class="small">قواعد: @p.RulesCount</div>
-            </div>
-        }
-    </div>
 </div>
-
 @code {
-    sealed class PackageView
-    {
-        public string Code { get; set; } = "";
-        public string Title { get; set; } = "";
-        public string? Description { get; set; }
-        public string InquiryCodes { get; set; } = "";
-        public int RulesCount { get; set; }
-    }
-
-    List<PackageView> Items = new();
-    string Code = "", Title = "", Description = "", InquiryCodes = "CIVIL_REGISTRY,SHAHKAR,CREDIT_GRADE,FACILITY_SUMMARY";
-    string RulesText = "CREDIT_GRADE|grade|>=|B\nFACILITY_SUMMARY|OverdueCount|<=|3";
-    bool Busy;
-    string? Msg;
-
-    protected override void OnInitialized()
-    {
-        Items =
-        [
-            new() { Code = "PKG-STANDARD", Title = "بسته استاندارد خانگی/دیجیتال",
-                Description = "هویت + شاهکار + تسهیلات + درجه اعتباری",
-                InquiryCodes = "CIVIL_REGISTRY,SHAHKAR,FACILITY_SUMMARY,CREDIT_GRADE", RulesCount = 2 },
-            new() { Code = "PKG-CAR", Title = "بسته خودرو",
-                Description = "هویت + درجه اعتباری + چک برگشتی + لیزینگ",
-                InquiryCodes = "CIVIL_REGISTRY,CREDIT_GRADE,BOUNCED_CHEQUE,INTERNAL_LEASING", RulesCount = 2 },
-        ];
-    }
-
+    List<PackageDto>? Items;
+    string _code="", _title="", _cust="", _desc=""; bool _active=true; string? _msg;
+    protected override async Task OnInitializedAsync() => await Load();
+    async Task Load() => Items = await Api.GetPackagesAsync() ?? new();
     async Task Save()
     {
-        if (string.IsNullOrWhiteSpace(Code) || string.IsNullOrWhiteSpace(Title))
-        {
-            Msg = "کد و عنوان الزامی است";
-            return;
-        }
-        Busy = true;
-        try
-        {
-            // در صورت وجود API واقعی اینجا فراخوانی می‌شود
-            Items.Insert(0, new PackageView
-            {
-                Code = Code.Trim(),
-                Title = Title.Trim(),
-                Description = Description,
-                InquiryCodes = InquiryCodes,
-                RulesCount = RulesText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length
-            });
-            Msg = "بسته به لیست اضافه شد (Seed/API).";
-        }
-        finally { Busy = false; }
-        await Task.CompletedTask;
+        var (ok,msg)=await Api.PostAsync("/api/admin/packages", new { code=_code, title=_title, description=_desc, isActive=_active, displayOrder=0 });
+        _msg = ok?"ذخیره شد":msg; if(ok) await Load();
     }
 }

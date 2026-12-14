@@ -23,9 +23,12 @@ public sealed class CollateralRow
     public string? Address { get; set; }
     public bool AddressVerified { get; set; }
     public bool DeedVerified { get; set; }
-    // چک
+    // چک / صیاد
     public string? ChequeFileName { get; set; }
+    public string? SayyadId { get; set; }
+    public string? SayyadStatus { get; set; }
 }
+
 
 public sealed class PlanDocumentRequirement
 {

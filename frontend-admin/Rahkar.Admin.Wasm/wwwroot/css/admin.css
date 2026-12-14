@@ -1,0 +1,190 @@
+
+:root {
+  --admin-bg: #f1f5f9;
+  --admin-side: #0f172a;
+  --admin-side-hover: #1e293b;
+  --admin-accent: #e11d48;
+  --admin-accent-soft: #ffe4e6;
+  --admin-card: #ffffff;
+  --admin-border: #e2e8f0;
+  --admin-muted: #64748b;
+  --admin-text: #0f172a;
+  --admin-radius: 14px;
+  --admin-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+html, body {
+  direction: rtl;
+  text-align: right;
+  font-family: Tahoma, "Segoe UI", sans-serif;
+  background: var(--admin-bg);
+  color: var(--admin-text);
+}
+
+.admin-shell {
+  display: flex;
+  min-height: 100vh;
+  background: var(--admin-bg);
+}
+
+.admin-side {
+  width: 260px;
+  background: linear-gradient(180deg, #0f172a 0%, #111827 100%);
+  color: #fff;
+  padding: 1.25rem 1rem;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+  box-shadow: -4px 0 24px rgba(0,0,0,.12);
+}
+
+.admin-side .brand {
+  font-weight: 800;
+  font-size: 1.15rem;
+  margin-bottom: .35rem;
+  color: #fb7185;
+  letter-spacing: -0.02em;
+}
+
+.admin-side .brand-sub {
+  color: #94a3b8;
+  font-size: .78rem;
+  margin-bottom: 1.25rem;
+}
+
+.admin-side .nav-label {
+  color: #64748b;
+  font-size: .72rem;
+  margin: 1rem .5rem .4rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.admin-side a, .admin-side .nav-link {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  color: #e2e8f0;
+  text-decoration: none;
+  padding: .55rem .7rem;
+  border-radius: 10px;
+  margin-bottom: .2rem;
+  font-size: .9rem;
+  transition: background .15s, color .15s;
+}
+
+.admin-side a:hover, .admin-side .nav-link:hover {
+  background: var(--admin-side-hover);
+  color: #fff;
+}
+
+.admin-side a.active, .admin-side .nav-link.active {
+  background: rgba(225, 29, 72, 0.18);
+  color: #fda4af;
+  font-weight: 600;
+}
+
+.admin-main {
+  flex: 1;
+  padding: 1.5rem 1.75rem 2.5rem;
+  max-width: 1400px;
+}
+
+.admin-page-title {
+  font-size: 1.35rem;
+  font-weight: 800;
+  margin-bottom: 1rem;
+  color: var(--admin-text);
+}
+
+.card, .admin-card {
+  background: var(--admin-card);
+  border: 1px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  box-shadow: var(--admin-shadow);
+}
+
+.admin-kpi {
+  background: var(--admin-card);
+  border: 1px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  padding: 1rem 1.1rem;
+  box-shadow: var(--admin-shadow);
+}
+
+.admin-kpi .label { color: var(--admin-muted); font-size: .8rem; margin-bottom: .25rem; }
+.admin-kpi .value { font-size: 1.25rem; font-weight: 800; }
+
+.admin-tile {
+  display: block;
+  background: var(--admin-card);
+  border: 1px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  padding: 1.1rem 1.15rem;
+  text-decoration: none;
+  color: inherit;
+  box-shadow: var(--admin-shadow);
+  transition: transform .12s, box-shadow .12s, border-color .12s;
+  height: 100%;
+}
+.admin-tile:hover {
+  transform: translateY(-2px);
+  border-color: #fda4af;
+  box-shadow: 0 12px 28px rgba(225,29,72,.08);
+  color: inherit;
+}
+.admin-tile .icon {
+  width: 40px; height: 40px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--admin-accent-soft); color: var(--admin-accent);
+  margin-bottom: .65rem; font-size: 1.1rem;
+}
+.admin-tile strong { display: block; margin-bottom: .2rem; }
+.admin-tile .desc { color: var(--admin-muted); font-size: .82rem; }
+
+.table thead th {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+  font-size: .82rem;
+  border-bottom: 1px solid var(--admin-border);
+}
+.table td, .table th { vertical-align: middle; }
+.table-sm td, .table-sm th { padding: .55rem .65rem; }
+
+.badge-status {
+  display: inline-block;
+  padding: .22rem .55rem;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 600;
+}
+.badge-status.active, .badge-status.contracted { background: #dcfce7; color: #166534; }
+.badge-status.settled { background: #e0e7ff; color: #3730a3; }
+.badge-status.approved { background: #dbeafe; color: #1e40af; }
+.badge-status.rejected { background: #fee2e2; color: #991b1b; }
+.badge-status.underreview { background: #ffedd5; color: #9a3412; }
+.badge-status.default { background: #f1f5f9; color: #475569; }
+
+.btn-danger, .btn-primary {
+  border-radius: 10px;
+}
+.form-control, .form-select {
+  border-radius: 10px;
+}
+
+@media (max-width: 900px) {
+  .admin-shell { flex-direction: column; }
+  .admin-side {
+    width: 100%;
+    height: auto;
+    position: relative;
+  }
+  .admin-side nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .25rem;
+  }
+  .admin-side a { margin-bottom: 0; }
+}

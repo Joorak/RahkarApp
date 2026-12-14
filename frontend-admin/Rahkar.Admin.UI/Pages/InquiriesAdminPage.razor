@@ -2,61 +2,95 @@
 @layout AdminLayout
 @inject AdminApiClient Api
 
-<h4 class="mb-3">تعریف استعلامات</h4>
-<p class="small text-muted">خروجی ساخت‌یافته برای قواعد <strong>بسته اعتبارسنجی</strong> (InquiryPackageRule). هر استعلام مدت اعتبار (دقیقه) دارد.</p>
+<h4 class="mb-3">تعریف استعلام (فراخوانی API)</h4>
 <div class="row g-3">
     <div class="col-lg-5">
         <div class="card p-3">
             <h6>استعلام جدید</h6>
-            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="Code" />
-            <input class="form-control mb-2" placeholder="عنوان" @bind="Title" />
-            <input class="form-control mb-2" placeholder="سازمان مالک" @bind="Owner" />
-            <input type="number" class="form-control mb-2" placeholder="هزینه" @bind="Cost" />
-            <input type="number" class="form-control mb-2" placeholder="اعتبار (دقیقه)" @bind="Validity" />
-            <textarea class="form-control mb-2" rows="4" dir="ltr" @bind="OutputsText"
-                placeholder="OverdueCount|Number|summary.overdueCount|تعداد معوق"></textarea>
-            <button class="btn btn-danger" disabled="@Busy" @onclick="Save">ذخیره</button>
-            @if (!string.IsNullOrEmpty(Msg)) { <div class="small mt-2">@Msg</div> }
+            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="_code" />
+            <input class="form-control mb-2" placeholder="عنوان" @bind="_title" />
+            <input class="form-control mb-2" placeholder="عنوان نمایشی مشتری" @bind="_custTitle" />
+            <input class="form-control mb-2" placeholder="آدرس API" dir="ltr" @bind="_url" />
+            <div class="row g-2 mb-2">
+                <div class="col-6">
+                    <label class="small">متد</label>
+                    <select class="form-select" @bind="_method"><option>GET</option><option>POST</option></select>
+                </div>
+                <div class="col-6">
+                    <label class="small">نوع نتیجه</label>
+                    <select class="form-select" @bind="_resultType">
+                        <option value="BooleanYesNo">بله/خیر</option>
+                        <option value="Number">عددی</option>
+                        <option value="Text">متن</option>
+                        <option value="Date">تاریخ</option>
+                        <option value="JsonObject">شیء JSON</option>
+                        <option value="ListItem">آیتم لیست</option>
+                    </select>
+                </div>
+                <div class="col-6"><label class="small">هزینه (ریال)</label><input type="number" class="form-control" @bind="_cost" /></div>
+                <div class="col-6"><label class="small">اعتبار (دقیقه)</label><input type="number" class="form-control" @bind="_validity" /></div>
+            </div>
+            <input class="form-control mb-2" placeholder="سازمان مالک" @bind="_owner" />
+            <label class="small">نوع Credential</label>
+            <select class="form-select mb-2" @bind="_credKind">
+                <option value="None">بدون</option>
+                <option value="BearerToken">Bearer</option>
+                <option value="BasicAuth">Basic</option>
+                <option value="ApiKeyHeader">ApiKey Header</option>
+            </select>
+            <input class="form-control mb-2" placeholder="مقدار credential / توکن" dir="ltr" @bind="_secret" />
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" @bind="_reuse" id="ru" />
+                <label class="form-check-label" for="ru">امکان استفاده از نتیجه قبلی معتبر</label>
+            </div>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" @bind="_active" id="ia" />
+                <label class="form-check-label" for="ia">فعال</label>
+            </div>
+            <button class="btn btn-danger w-100" disabled="@_busy" @onclick="Save">ذخیره</button>
+            @if (_msg is not null) { <div class="small mt-2">@_msg</div> }
         </div>
     </div>
     <div class="col-lg-7">
-        <table class="table table-sm bg-white border">
-            <thead class="table-light"><tr><th>کد</th><th>عنوان</th><th>مالک</th><th>هزینه</th><th>فعال</th></tr></thead>
-            <tbody>
-                @foreach (var i in Items ?? new())
-                {
-                    <tr><td dir="ltr">@i.Code</td><td>@i.Title</td><td>@i.OwnerOrganization</td>
-                        <td dir="ltr">@i.Cost?.ToString("N0")</td><td>@(i.IsActive?"✓":"—")</td></tr>
-                }
-            </tbody>
-        </table>
+        <div class="card p-3">
+            <button class="btn btn-sm btn-outline-secondary mb-2" @onclick="Load">بروزرسانی</button>
+            @if (Items is null) { <span class="text-muted">...</span> }
+            else
+            {
+                <table class="table table-sm">
+                    <thead><tr><th>کد</th><th>عنوان</th><th>هزینه</th><th>اعتبار</th><th>وضعیت</th></tr></thead>
+                    <tbody>
+                    @foreach (var i in Items)
+                    {
+                        <tr>
+                            <td dir="ltr">@i.Code</td>
+                            <td>@(i.CustomerDisplayTitle ?? i.Title)</td>
+                            <td>@(i.Cost?.ToString("N0") ?? "0")</td>
+                            <td>@i.ValidityMinutes</td>
+                            <td><span class="badge @(i.IsActive?"bg-success":"bg-secondary")">@(i.IsActive?"فعال":"غیرفعال")</span></td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
+        </div>
     </div>
 </div>
 @code {
     List<InquiryDefDto>? Items;
-    string Code="", Title="", Owner="", OutputsText="";
-    decimal? Cost; int Validity=1440; bool Busy; string? Msg;
-    protected override async Task OnInitializedAsync()
-    {
-        try { Items = await Api.GetInquiriesAsync() ?? Demo(); } catch { Items = Demo(); }
-    }
-    static List<InquiryDefDto> Demo() => [
-        new(Guid.NewGuid(),"CBI_FACILITIES","تسهیلات بانک مرکزی","بانک مرکزی",15000,true,1440),
-        new(Guid.NewGuid(),"CREDIT_SCORE","رتبه اعتباری","اعتبارسنجی",25000,true,2880),
-        new(Guid.NewGuid(),"BOUNCED_CHEQUE","چک برگشتی","صیاد",10000,true,1440),
-        new(Guid.NewGuid(),"LEASING_CASE","پرونده لیزینگ","داخلی",0,true,720)
-    ];
+    string _code="", _title="", _custTitle="", _url="", _method="GET", _resultType="JsonObject", _owner="", _credKind="None", _secret="";
+    decimal? _cost; int _validity=1440; bool _reuse=true, _active=true, _busy; string? _msg;
+    protected override async Task OnInitializedAsync() => await Load();
+    async Task Load() => Items = await Api.GetInquiriesAsync() ?? new();
     async Task Save()
     {
-        if (string.IsNullOrWhiteSpace(Code)||string.IsNullOrWhiteSpace(Title)){Msg="کد و عنوان الزامی";return;}
-        Busy=true;
-        try {
-            var (ok,m)=await Api.CreateInquiryAsync(new{code=Code,title=Title,ownerOrganization=Owner,cost=Cost,validityMinutes=Validity,outputsText=OutputsText});
-            Msg=ok?"ثبت شد":m;
-            if(ok) Items=await Api.GetInquiriesAsync()??Items;
-        } catch {
-            Items??=new(); Items.Add(new(Guid.NewGuid(),Code,Title,Owner,Cost,true,Validity));
-            Msg="به لیست محلی اضافه شد";
-        } finally { Busy=false; }
+        _busy = true;
+        var (ok, msg) = await Api.CreateInquiryAsync(new {
+            code=_code, title=_title, customerDisplayTitle=_custTitle, apiUrl=_url, httpMethod=_method,
+            resultType=_resultType, cost=_cost, validityMinutes=_validity, ownerOrganization=_owner,
+            credentialKind=_credKind, canReusePreviousResult=_reuse, isActive=_active, authTokenConfig=_secret
+        });
+        _msg = ok ? "ذخیره شد" : msg; _busy = false;
+        if (ok) await Load();
     }
 }

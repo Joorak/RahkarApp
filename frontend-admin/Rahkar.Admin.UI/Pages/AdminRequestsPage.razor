@@ -1,0 +1,160 @@
+@page "/admin-requests"
+@layout AdminLayout
+@inject AdminApiClient Api
+@inject ToastService Toast
+@inject IJSRuntime JS
+
+<div class="admin-page-title">لیست درخواست‌ها</div>
+<div class="text-muted small mb-3">درخواست‌های قراردادشده / جاری / تسویه‌شده در این لیست نمایش داده نمی‌شوند.</div>
+
+<div class="card p-3 mb-3">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-2">
+            <label class="small text-muted">وضعیت</label>
+            <select class="form-select" @bind="_status">
+                <option value="">همه (غیرقرارداد)</option>
+                <option value="Draft">پیش‌نویس</option>
+                <option value="InProgress">در حال تکمیل</option>
+                <option value="UnderReview">در حال بررسی</option>
+                <option value="Approved">تأیید شده</option>
+                <option value="Rejected">رد شده</option>
+            </select>
+        </div>
+        <div class="col-md-2"><label class="small text-muted">جستجو</label><input class="form-control" @bind="_q" /></div>
+        <div class="col-md-2"><label class="small text-muted">حداقل مبلغ</label><input type="number" class="form-control" @bind="_min" /></div>
+        <div class="col-md-2"><label class="small text-muted">حداکثر مبلغ</label><input type="number" class="form-control" @bind="_max" /></div>
+        <div class="col-md-2 form-check mt-4">
+            <input type="checkbox" class="form-check-input" id="nr" @bind="_needsReview" />
+            <label class="form-check-label" for="nr">فقط نیازمند بررسی</label>
+        </div>
+        <div class="col-md-2 d-flex gap-2">
+            <Button Color="Color.Danger" Icon="fa-solid fa-filter" OnClick="Load">فیلتر</Button>
+            <Button Color="Color.Secondary" Icon="fa-solid fa-file-csv" OnClick="ExportCsv">CSV</Button>
+        </div>
+    </div>
+</div>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="alert alert-info">@_msg</div>
+}
+
+<Table TItem="AdminRequestDto" Items="Rows" IsBordered="true" IsStriped="true" IsFixedHeader="true"
+       ShowToolbar="true" ShowColumnList="true"
+       class="card">
+    <TableColumns>
+        <TableColumn @bind-Field="@context.RequestNumber" Text="شماره" Sortable="true" Filterable="true" />
+        <TableColumn @bind-Field="@context.CustomerName" Text="مشتری" Filterable="true" />
+        <TableColumn @bind-Field="@context.CustomerMobile" Text="موبایل" />
+        <TableColumn @bind-Field="@context.PlanTitle" Text="طرح" />
+        <TableColumn @bind-Field="@context.Status" Text="وضعیت" Sortable="true">
+            <Template Context="v">
+                <span class="badge-status @StatusClass(v.Value)">@StatusFa(v.Value)</span>
+            </Template>
+        </TableColumn>
+        <TableColumn @bind-Field="@context.CreatedAt" Text="تاریخ درخواست" Sortable="true">
+            <Template Context="v">@JalaliDate.Format(v.Value)</Template>
+        </TableColumn>
+        <TableColumn @bind-Field="@context.FacilityAmountRial" Text="مبلغ" Sortable="true">
+            <Template Context="v">@((v.Value ?? 0).ToString("N0"))</Template>
+        </TableColumn>
+        <TableColumn @bind-Field="@context.Id" Text="عملیات">
+            <Template Context="v">
+                @{
+                    var row = Rows?.FirstOrDefault(x => x.Id == v.Value);
+                }
+                @if (row is not null)
+                {
+                    <div class="btn-group btn-group-sm">
+                        @if (row.NeedsReview || string.Equals(row.Status, "UnderReview", StringComparison.OrdinalIgnoreCase))
+                        {
+                            <button class="btn btn-success" @onclick="() => Review(row, true)">تأیید</button>
+                            <button class="btn btn-outline-danger" @onclick="() => Review(row, false)">رد</button>
+                        }
+                        <button class="btn btn-outline-primary" @onclick="() => OpenSms(row)">پیامک</button>
+                    </div>
+                }
+            </Template>
+        </TableColumn>
+    </TableColumns>
+</Table>
+
+@code {
+    List<AdminRequestDto>? Rows = new();
+    string? _status, _q, _msg;
+    decimal? _min, _max;
+    bool _needsReview;
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        var qs = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_status)) qs.Add("status=" + Uri.EscapeDataString(_status));
+        if (!string.IsNullOrWhiteSpace(_q)) qs.Add("q=" + Uri.EscapeDataString(_q));
+        if (_min is decimal mn) qs.Add("minAmount=" + mn);
+        if (_max is decimal mx) qs.Add("maxAmount=" + mx);
+        if (_needsReview) qs.Add("needsReview=true");
+        try
+        {
+            Rows = await Api.GetRequestsAsync(string.Join("&", qs)) ?? new();
+        }
+        catch (Exception ex)
+        {
+            _msg = ex.Message;
+            Rows = new();
+        }
+    }
+
+    async Task Review(AdminRequestDto r, bool approve)
+    {
+        var (ok, msg) = await Api.PostAsync($"/api/admin/requests/{r.Id}/review",
+            new { approve, note = approve ? "تأیید" : "رد", reviewer = "admin" });
+        _msg = ok ? (approve ? "تأیید شد" : "رد شد") : msg;
+        await Load();
+    }
+
+    async Task OpenSms(AdminRequestDto r)
+    {
+        var templates = await Api.GetSmsTemplatesAsync() ?? new();
+        var t = templates.FirstOrDefault();
+        if (t is null) { _msg = "الگوی پیامک تعریف نشده است."; return; }
+        var (ok, msg) = await Api.SendSmsAsync(new {
+            templateId = t.Id,
+            requestId = r.Id,
+            requestNumber = r.RequestNumber,
+            personIds = new[] { r.CustomerId },
+            userText = $"پیگیری درخواست {r.RequestNumber}"
+        });
+        _msg = ok ? $"پیامک برای {r.CustomerName} ارسال شد." : msg;
+    }
+
+    async Task ExportCsv()
+    {
+        if (Rows is null) return;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("RequestNumber,Customer,Plan,Amount,Status,CreatedAt");
+        foreach (var r in Rows)
+            sb.AppendLine($"{r.RequestNumber},{r.CustomerName},{r.PlanTitle},{r.FacilityAmountRial ?? (long?)r.RequestedAmount},{r.Status},{JalaliDate.Format(r.CreatedAt)}");
+        await JS.InvokeVoidAsync("eval",
+            $"var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(`{sb.ToString().Replace("`","'")}`);a.download='requests.csv';a.click();");
+    }
+
+    static string StatusFa(string? s) => (s ?? "").ToLowerInvariant() switch
+    {
+        "draft" => "پیش‌نویس",
+        "inprogress" => "در حال تکمیل",
+        "underreview" => "در حال بررسی",
+        "approved" => "تأیید شده",
+        "rejected" => "رد شده",
+        _ => s ?? "—"
+    };
+
+    static string StatusClass(string? s) => (s ?? "").ToLowerInvariant() switch
+    {
+        "approved" => "approved",
+        "rejected" => "rejected",
+        "underreview" => "underreview",
+        _ => "default"
+    };
+}
