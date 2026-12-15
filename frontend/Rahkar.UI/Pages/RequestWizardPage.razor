@@ -562,7 +562,7 @@ else
         CreditPhase = prog.CreditPhase > 0 ? prog.CreditPhase : 3;
         if (prog.PlanId is Guid planId) SelectedPlanId = planId;
         if (CurrentStep >= 2 && (Plans is null || Plans.Count == 0))
-            Plans = await Api.GetPlansAsync() ?? WizardDefaults.DemoPlans();
+            Plans = await Api.GetPlansAsync() ?? new();
         Message = $"ادامه از مرحله {CurrentStep}";
         MsgOk = true;
     }
@@ -654,11 +654,11 @@ else
             if (apiPlans.Count > 0)
                 Plans = apiPlans;
             else if (Plans.Count == 0)
-                Plans = WizardDefaults.DemoPlansForCategories(cats);
+                Plans = new List<PlanDto>();
         }
         else if (Plans.Count == 0)
         {
-            Plans = await Api.GetPlansAsync() ?? WizardDefaults.DemoPlansForCategories(cats);
+            Plans = await Api.GetPlansAsync() ?? new List<PlanDto>();
         }
     }
 
@@ -695,7 +695,7 @@ else
             {
                 Plans = await Api.GetPlansAsync() ?? new();
                 if (Plans.Count == 0)
-                    Plans = WizardDefaults.DemoPlansForCategories(cats.Where(c => c != null)!);
+                    Plans = new List<PlanDto>();
             }
         }
         CurrentStep = 2;
@@ -780,7 +780,10 @@ else
 
     private void InitCollaterals()
     {
-        CollateralRows = WizardDefaults.DefaultCollaterals();
+        if (SelectedPlanDef is not null)
+            CollateralRows = PlanCatalog.BuildCollateralRows(SelectedPlanDef);
+        else
+            CollateralRows = new();
     }
 
     private void EditCollateral(CollateralRow g)

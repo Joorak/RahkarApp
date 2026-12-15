@@ -24,16 +24,24 @@ public class FacilityPlanService : IFacilityPlanService
 
     public async Task<IReadOnlyList<FacilityPlan>> GetActivePlansAsync(Guid? categoryId = null, Guid? supplierId = null, CancellationToken ct = default)
     {
-        var query = _db.FacilityPlans.Where(p => p.IsActive);
+        var query = _db.FacilityPlans
+            .AsNoTracking()
+            .Include(p => p.RequiredCollaterals)
+            .Include(p => p.RequiredDocuments)
+            .Where(p => p.IsActive);
         if (categoryId.HasValue)
             query = query.Where(p => p.ProductCategoryId == null || p.ProductCategoryId == categoryId);
         if (supplierId.HasValue)
             query = query.Where(p => p.SupplierId == null || p.SupplierId == supplierId);
-        return await query.ToListAsync(ct);
+        return await query.OrderBy(p => p.Title).ToListAsync(ct);
     }
 
     public async Task<IReadOnlyList<FacilityPlan>> GetPlansForProductAsync(Guid productCategoryId, CancellationToken ct = default)
         => await _db.FacilityPlans
+            .AsNoTracking()
+            .Include(p => p.RequiredCollaterals)
+            .Include(p => p.RequiredDocuments)
             .Where(p => p.IsActive && (p.ProductCategoryId == null || p.ProductCategoryId == productCategoryId))
+            .OrderBy(p => p.Title)
             .ToListAsync(ct);
 }

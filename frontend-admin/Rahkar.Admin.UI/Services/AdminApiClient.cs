@@ -97,6 +97,34 @@ public class AdminApiClient
         => await PostAsync("/api/admin/products", body);
 
     public async Task<(bool Ok, string Msg)> CreatePlanAsync(object body) => await PostAsync("/api/admin/plans", body);
+
+    public Task<PlanDto?> GetPlanDetailAsync(Guid id)
+        => _http.GetFromJsonAsync<PlanDto>($"/api/admin/plans/{id}", JsonOpts);
+
+    public async Task<(bool Ok, string Msg)> AddPlanCollateralAsync(Guid planId, object body)
+        => await PostAsync($"/api/admin/plans/{planId}/collaterals", body);
+
+    public async Task<(bool Ok, string Msg)> DeletePlanCollateralAsync(Guid planId, Guid itemId)
+        => await DeleteAsync($"/api/admin/plans/{planId}/collaterals/{itemId}");
+
+    public async Task<(bool Ok, string Msg)> AddPlanDocumentAsync(Guid planId, object body)
+        => await PostAsync($"/api/admin/plans/{planId}/documents", body);
+
+    public async Task<(bool Ok, string Msg)> DeletePlanDocumentAsync(Guid planId, Guid itemId)
+        => await DeleteAsync($"/api/admin/plans/{planId}/documents/{itemId}");
+
+    public Task<PackageDetailDto?> GetPackageDetailAsync(Guid id)
+        => _http.GetFromJsonAsync<PackageDetailDto>($"/api/admin/packages/{id}", JsonOpts);
+
+    public async Task<(bool Ok, string Msg)> AddPackageItemAsync(Guid packageId, object body)
+        => await PostAsync($"/api/admin/packages/{packageId}/items", body);
+
+    public async Task<(bool Ok, string Msg)> DeletePackageItemAsync(Guid packageId, Guid itemId)
+        => await DeleteAsync($"/api/admin/packages/{packageId}/items/{itemId}");
+
+    public async Task<(bool Ok, string Msg)> SaveContractTemplateAsync(Guid planId, object body)
+        => await PutAsync($"/api/admin/plans/{planId}/contract-template", body);
+
     public async Task<(bool Ok, string Msg)> CreateInquiryAsync(object body) => await PostAsync("/api/admin/inquiries", body);
 }
 
@@ -125,6 +153,47 @@ public class ProductAdminDto
     public string? CategoryCode { get; set; }
 }
 
+public class PlanCollateralItemDto
+{
+    public Guid Id { get; set; }
+    public string? CollateralType { get; set; }
+    public string? Title { get; set; }
+    public int MinCount { get; set; }
+    public string? GroupCode { get; set; }
+    public int Weight { get; set; }
+}
+
+public class PlanDocumentItemDto
+{
+    public Guid Id { get; set; }
+    public string? DocumentType { get; set; }
+    public string? Title { get; set; }
+    public bool IsMandatory { get; set; }
+    public string? GroupCode { get; set; }
+    public int Weight { get; set; }
+    public string? Description { get; set; }
+}
+
+public class PackageDetailDto
+{
+    public Guid Id { get; set; }
+    public string? Code { get; set; }
+    public string? Title { get; set; }
+    public string? Description { get; set; }
+    public bool IsActive { get; set; }
+    public List<PackageItemDto>? Items { get; set; }
+}
+
+public class PackageItemDto
+{
+    public Guid Id { get; set; }
+    public Guid InquiryDefinitionId { get; set; }
+    public string? InquiryTitle { get; set; }
+    public string? InquiryCode { get; set; }
+    public bool IsRequired { get; set; }
+    public int DisplayOrder { get; set; }
+}
+
 public class PlanDto
 {
     public Guid Id { get; set; }
@@ -146,6 +215,11 @@ public class PlanDto
     public int HumanReviewDays { get; set; }
     public string? CustomerDisplayTitle { get; set; }
     public string? AllowedCategoryCodes { get; set; }
+    public string? ContractTemplateBody { get; set; }
+    public int CollateralCount { get; set; }
+    public int DocumentCount { get; set; }
+    public List<PlanCollateralItemDto>? Collaterals { get; set; }
+    public List<PlanDocumentItemDto>? Documents { get; set; }
 }
 
 public class InquiryDefDto

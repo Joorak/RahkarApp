@@ -2,52 +2,129 @@
 @layout AdminLayout
 @inject AdminApiClient Api
 
-<h4 class="mb-3">پکیج اعتبارسنجی</h4>
-<div class="row g-3">
-    <div class="col-md-4">
-        <div class="card p-3">
-            <h6>پکیج جدید</h6>
-            <input class="form-control mb-2" placeholder="کد" dir="ltr" @bind="_code" />
-            <input class="form-control mb-2" placeholder="عنوان" @bind="_title" />
-            <input class="form-control mb-2" placeholder="عنوان مشتری" @bind="_cust" />
-            <textarea class="form-control mb-2" @bind="_desc" rows="2"></textarea>
-            <div class="form-check mb-2"><input type="checkbox" class="form-check-input" @bind="_active" id="pa" /><label for="pa" class="form-check-label">فعال</label></div>
-            <button class="btn btn-danger w-100" @onclick="Save">ذخیره</button>
-            @if (_msg!=null){<div class="small mt-2">@_msg</div>}
-        </div>
-    </div>
-    <div class="col-md-8">
-        <div class="card p-3">
-            <button class="btn btn-sm btn-outline-secondary mb-2" @onclick="Load">بروزرسانی</button>
-            @if (Items!=null)
-            {
-                <table class="table table-sm">
-                    <thead><tr><th>کد</th><th>عنوان</th><th>ترتیب</th><th>وضعیت</th></tr></thead>
-                    <tbody>
-                    @foreach (var p in Items)
-                    {
-                        <tr>
-                            <td dir="ltr">@p.Code</td>
-                            <td>@p.Title</td>
-                            <td>@p.DisplayOrder</td>
-                            <td><span class="badge @(p.IsActive?"bg-success":"bg-secondary")">@(p.IsActive?"فعال":"—")</span></td>
-                        </tr>
-                    }
-                    </tbody>
-                </table>
-                <p class="small text-muted mb-0">استعلام‌ها و قواعد خروجی هر پکیج از API جزئیات <code>/api/admin/packages/&#123;id&#125;</code> قابل دریافت است. قواعد مجاز خروجی در <code>InquiryPackageRule</code> ذخیره می‌شوند.</p>
-            }
-        </div>
-    </div>
+<div class="admin-page-title">پکیج اعتبارسنجی</div>
+
+<div class="admin-toolbar-actions">
+    <button class="btn btn-sm btn-danger" @onclick="StartAdd">افزودن پکیج</button>
+    <button class="btn btn-sm btn-outline-primary" disabled="@(Selected is null)" @onclick="OpenItems">استعلام‌های پکیج</button>
+    <button class="btn btn-sm btn-outline-secondary" @onclick="Load">بروزرسانی</button>
 </div>
+
+@if (!string.IsNullOrEmpty(_msg)) { <div class="alert alert-info py-2">@_msg</div> }
+
+@if (_editOpen)
+{
+    <div class="admin-glance mb-3">
+        <h5>پکیج جدید</h5>
+        <div class="row g-2">
+            <div class="col-md-3"><input class="form-control" placeholder="کد" dir="ltr" @bind="_code" /></div>
+            <div class="col-md-3"><input class="form-control" placeholder="عنوان" @bind="_title" /></div>
+            <div class="col-md-4"><input class="form-control" placeholder="توضیح" @bind="_desc" /></div>
+            <div class="col-md-2 form-check mt-2"><input type="checkbox" class="form-check-input" id="pa" @bind="_active" /><label for="pa" class="form-check-label">فعال</label></div>
+        </div>
+        <div class="d-flex gap-2 mt-2">
+            <button class="btn btn-danger" @onclick="Save">ذخیره</button>
+            <button class="btn btn-outline-secondary" @onclick="() => _editOpen = false">انصراف</button>
+        </div>
+    </div>
+}
+
+@if (_itemsOpen && Selected is not null)
+{
+    <div class="admin-glance mb-3">
+        <div class="d-flex justify-content-between">
+            <h5>استعلام‌های «@Selected.Title»</h5>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => _itemsOpen = false">بستن</button>
+        </div>
+        <div class="row g-2 align-items-end mb-2">
+            <div class="col-md-6">
+                <label class="small">افزودن استعلام به پکیج</label>
+                <select class="form-select" @bind="_inqId">
+                    <option value="">— انتخاب استعلام —</option>
+                    @foreach (var i in Inquiries ?? new())
+                    {
+                        <option value="@i.Id">@i.Title (@i.Code)</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-2 form-check"><input type="checkbox" class="form-check-input" id="req" @bind="_itemRequired" /><label for="req" class="form-check-label">الزامی</label></div>
+            <div class="col-md-2"><button class="btn btn-outline-primary w-100" @onclick="AddItem">افزودن</button></div>
+        </div>
+        <table class="table table-sm">
+            <thead><tr><th>کد</th><th>عنوان</th><th>الزامی</th><th></th></tr></thead>
+            <tbody>
+            @foreach (var it in _detail?.Items ?? new())
+            {
+                <tr>
+                    <td dir="ltr">@it.InquiryCode</td>
+                    <td>@it.InquiryTitle</td>
+                    <td>@(it.IsRequired ? "بله" : "خیر")</td>
+                    <td><button class="btn btn-sm btn-link text-danger" @onclick="() => RemoveItem(it.Id)">حذف</button></td>
+                </tr>
+            }
+            </tbody>
+        </table>
+    </div>
+}
+
+<Table TItem="PackageDto" Items="Items" IsBordered="true" IsStriped="true"
+       ShowToolbar="false" ShowDefaultButtons="false" ClickToSelect="true"
+       OnClickRowCallback="OnRow" class="card">
+    <TableColumns>
+        <TableColumn @bind-Field="@context.Code" Text="کد" />
+        <TableColumn @bind-Field="@context.Title" Text="عنوان" />
+        <TableColumn @bind-Field="@context.DisplayOrder" Text="ترتیب" />
+        <TableColumn @bind-Field="@context.IsActive" Text="فعال">
+            <Template Context="v">@(v.Value ? "بله" : "خیر")</Template>
+        </TableColumn>
+    </TableColumns>
+</Table>
+
 @code {
-    List<PackageDto>? Items;
-    string _code="", _title="", _cust="", _desc=""; bool _active=true; string? _msg;
-    protected override async Task OnInitializedAsync() => await Load();
+    List<PackageDto>? Items = new();
+    List<InquiryDefDto>? Inquiries;
+    PackageDto? Selected;
+    PackageDetailDto? _detail;
+    bool _editOpen, _itemsOpen, _active = true, _itemRequired = true;
+    string _code = "", _title = "", _desc = "", _inqId = "";
+    string? _msg;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Inquiries = await Api.GetInquiriesAsync() ?? new();
+        await Load();
+    }
+
     async Task Load() => Items = await Api.GetPackagesAsync() ?? new();
+    Task OnRow(PackageDto p) { Selected = p; return Task.CompletedTask; }
+    void StartAdd() { _editOpen = true; _code = _title = _desc = ""; _active = true; }
+
     async Task Save()
     {
-        var (ok,msg)=await Api.PostAsync("/api/admin/packages", new { code=_code, title=_title, description=_desc, isActive=_active, displayOrder=0 });
-        _msg = ok?"ذخیره شد":msg; if(ok) await Load();
+        var (ok, msg) = await Api.PostAsync("/api/admin/packages", new { code = _code, title = _title, description = _desc, isActive = _active, displayOrder = 0 });
+        _msg = ok ? "ذخیره شد" : msg;
+        if (ok) { _editOpen = false; await Load(); }
+    }
+
+    async Task OpenItems()
+    {
+        if (Selected is null) return;
+        _detail = await Api.GetPackageDetailAsync(Selected.Id);
+        _itemsOpen = true;
+    }
+
+    async Task AddItem()
+    {
+        if (Selected is null || !Guid.TryParse(_inqId, out var iid)) { _msg = "استعلام را انتخاب کنید"; return; }
+        var (ok, msg) = await Api.AddPackageItemAsync(Selected.Id, new { inquiryDefinitionId = iid, isRequired = _itemRequired });
+        _msg = ok ? "استعلام به پکیج اضافه شد" : msg;
+        if (ok) await OpenItems();
+    }
+
+    async Task RemoveItem(Guid id)
+    {
+        if (Selected is null) return;
+        await Api.DeletePackageItemAsync(Selected.Id, id);
+        await OpenItems();
     }
 }

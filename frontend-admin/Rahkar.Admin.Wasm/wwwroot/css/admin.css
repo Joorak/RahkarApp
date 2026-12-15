@@ -25,17 +25,22 @@ html, body {
   display: flex;
   min-height: 100vh;
   background: var(--admin-bg);
+  position: relative;
 }
 
 .admin-side {
   width: 260px;
+  min-width: 260px;
+  flex-shrink: 0;
   background: linear-gradient(180deg, #0f172a 0%, #111827 100%);
   color: #fff;
   padding: 1.25rem 1rem;
-  position: sticky;
+  position: fixed;
   top: 0;
+  right: 0;
   height: 100vh;
   overflow-y: auto;
+  z-index: 100;
   box-shadow: -4px 0 24px rgba(0,0,0,.12);
 }
 
@@ -87,9 +92,33 @@ html, body {
 
 .admin-main {
   flex: 1;
+  margin-right: 260px;
   padding: 1.5rem 1.75rem 2.5rem;
-  max-width: 1400px;
+  max-width: none;
+  width: calc(100% - 260px);
+  min-width: 0;
+  overflow-x: auto;
 }
+
+/* جلوگیری از پوشش منو توسط جدول تمام‌صفحه BootstrapBlazor */
+.admin-main .table-container,
+.admin-main .table-wrapper,
+.admin-main .modal-backdrop {
+  z-index: 1;
+}
+.admin-glance {
+  background: #fff;
+  border: 1px solid var(--admin-border);
+  border-radius: var(--admin-radius);
+  box-shadow: var(--admin-shadow);
+  padding: 1.25rem;
+  margin-top: 1rem;
+}
+.admin-glance h5 { font-weight: 800; margin-bottom: 1rem; }
+.admin-glance .section { margin-bottom: 1rem; }
+.admin-glance .section-title { font-size: .85rem; color: var(--admin-muted); margin-bottom: .4rem; font-weight: 600; }
+.admin-toolbar-actions { display:flex; flex-wrap:wrap; gap:.4rem; margin-bottom:.75rem; }
+
 
 .admin-page-title {
   font-size: 1.35rem;
@@ -178,9 +207,12 @@ html, body {
   .admin-shell { flex-direction: column; }
   .admin-side {
     width: 100%;
+    min-width: 100%;
     height: auto;
     position: relative;
+    right: auto;
   }
+  .admin-main { margin-right: 0; width: 100%; }
   .admin-side nav {
     display: flex;
     flex-wrap: wrap;

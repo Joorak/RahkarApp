@@ -449,37 +449,59 @@ app.MapGet("/api/requests/{id:guid}/contract-print", async (Guid id, Application
         .FirstOrDefaultAsync(r => r.Id == id);
     if (req is null) return Results.NotFound();
 
-    var tpl = await db.ContractTemplates.AsNoTracking()
-        .Where(t => t.IsActive && (t.PlanId == req.SelectedPlanId || t.PlanId == null))
-        .OrderByDescending(t => t.PlanId == req.SelectedPlanId)
-        .FirstOrDefaultAsync();
-
-    var body = tpl?.BodyTemplate ?? "<p>قالب قرارداد تعریف نشده است.</p>";
-    var customerName = $"{req.Customer?.FirstName} {req.Customer?.LastName}".Trim();
-    var sig = await db.ContractDocuments.AsNoTracking()
-        .Where(c => c.RequestId == id && c.IsElectronicallySigned)
-        .Select(c => c.SignatureTrackingCode)
-        .FirstOrDefaultAsync();
-
-    string Rep(string key, string? val) => body = body.Replace("{{" + key + "}}", val ?? "—", StringComparison.OrdinalIgnoreCase);
-    Rep("CustomerName", customerName);
-    Rep("NationalId", req.Customer?.NationalId);
-    Rep("Mobile", req.Customer?.MobileNumber);
-    Rep("RequestNumber", req.RequestNumber);
-    Rep("PlanTitle", req.SelectedPlan?.Title);
-    Rep("FacilityAmount", (req.FacilityAmountRial ?? (long?)(req.ApprovedAmount ?? req.RequestedAmount) ?? 0).ToString("N0"));
-    Rep("InstallmentCount", req.InstallmentCount?.ToString());
-    Rep("InterestRate", req.InterestRate?.ToString());
-    Rep("ContractDate", (req.ContractedAt ?? DateTime.UtcNow).ToLocalTime().ToString("yyyy/MM/dd"));
-    Rep("SignatureCode", sig ?? "—");
-
-    return Results.Ok(new
+    var plan = req.SelectedPlan;
+    var body = plan?.ContractTemplateBody;
+    if (string.IsNullOrWhiteSpace(body))
     {
-        title = tpl?.Title ?? "قرارداد تسهیلات",
-        html = body,
+        var tpl = await db.ContractTemplates.AsNoTracking()
+            .Where(t => t.IsActive && (t.PlanId == req.SelectedPlanId || t.PlanId == null))
+            .OrderByDescending(t => t.PlanId == req.SelectedPlanId)
+            .FirstOrDefaultAsync();
+        body = tpl?.BodyTemplate;
+    }
+    if (string.IsNullOrWhiteSpace(body))
+        body = "قرارداد تسهیلات {{PlanTitle}}\nمشتری: {{CustomerName}}\nکد ملی: {{NationalId}}\nمبلغ: {{FacilityAmount}}\nاقساط: {{InstallmentCount}}\nنرخ: {{InterestRate}}\nشماره درخواست: {{RequestNumber}}\nتاریخ: {{ContractDate}}";
+
+    var customerName = $"{req.Customer?.FirstName} {req.Customer?.LastName}".Trim();
+    var amount = req.FacilityAmountRial ?? (long?)(req.ApprovedAmount) ?? (long?)(req.RequestedAmount) ?? 0;
+    var instCount = req.InstallmentCount ?? plan?.MinInstallments ?? 0;
+    var rate = req.InterestRate ?? plan?.InterestRate ?? 0;
+    var contractDate = req.ContractedAt ?? req.ApprovedAt ?? req.CreatedAt;
+    var firstInst = await db.Installments.AsNoTracking()
+        .Where(i => i.RequestId == id)
+        .OrderBy(i => i.InstallmentNumber)
+        .FirstOrDefaultAsync();
+    var instAmount = firstInst?.TotalAmount ?? 0m;
+
+    string R(string key, string val) => body = body!.Replace("{{" + key + "}}", val, StringComparison.OrdinalIgnoreCase);
+    R("CustomerName", customerName);
+    R("NationalId", req.Customer?.NationalId ?? "");
+    R("Mobile", req.Customer?.MobileNumber ?? "");
+    R("RequestNumber", req.RequestNumber ?? "");
+    R("FacilityAmount", amount.ToString("N0"));
+    R("InstallmentCount", instCount.ToString());
+    R("InterestRate", rate.ToString("0.##"));
+    R("PlanTitle", plan?.Title ?? plan?.CustomerDisplayTitle ?? "");
+    R("ContractDate", contractDate.ToString("yyyy/MM/dd"));
+    R("FirstDueDate", firstInst != null ? firstInst.DueDate.ToString("yyyy/MM/dd") : "");
+    R("InstallmentAmount", instAmount.ToString("N0"));
+
+    return Results.Ok(new {
+        requestId = req.Id,
         requestNumber = req.RequestNumber,
-        signed = !string.IsNullOrEmpty(sig),
-        signatureCode = sig
+        contentType = "text/plain",
+        body,
+        parameters = new {
+            customerName,
+            nationalId = req.Customer?.NationalId,
+            mobile = req.Customer?.MobileNumber,
+            facilityAmount = amount,
+            installmentCount = instCount,
+            interestRate = rate,
+            planTitle = plan?.Title,
+            contractDate,
+            installmentAmount = instAmount
+        }
     });
 }).WithTags("Contracts");
 
@@ -1387,11 +1409,26 @@ app.MapPost("/api/admin/cheques/import-status", async (ChequeImportDto dto, Appl
 // Packages CRUD detail
 app.MapGet("/api/admin/packages/{id:guid}", async (Guid id, ApplicationDbContext db) =>
 {
-    var pkg = await db.InquiryPackages.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
+    var pkg = await db.InquiryPackages.AsNoTracking()
+        .Include(p => p.Items).ThenInclude(i => i.InquiryDefinition)
+        .Include(p => p.Rules)
+        .FirstOrDefaultAsync(p => p.Id == id);
     if (pkg is null) return Results.NotFound();
-    var items = await db.InquiryPackageItems.AsNoTracking().Where(i => i.PackageId == id).ToListAsync();
-    var rules = await db.InquiryPackageRules.AsNoTracking().Where(r => r.PackageId == id).ToListAsync();
-    return Results.Ok(new { pkg, items, rules });
+    return Results.Ok(new {
+        pkg.Id, pkg.Code, pkg.Title, pkg.Description, pkg.IsActive, pkg.DisplayOrder,
+        items = pkg.Items.OrderBy(i => i.DisplayOrder).Select(i => new {
+            i.Id, i.InquiryDefinitionId,
+            inquiryTitle = i.InquiryDefinition != null ? i.InquiryDefinition.Title : null,
+            inquiryCode = i.InquiryDefinition != null ? i.InquiryDefinition.Code : null,
+            isRequired = i.IsMandatory,
+            i.IsMandatory,
+            i.DisplayOrder
+        }),
+        rules = pkg.Rules.OrderBy(r => r.DisplayOrder).Select(r => new {
+            r.Id, r.InquiryCode, r.OutputKey, operatorName = r.Operator.ToString(),
+            r.ExpectedValue, r.ExpectedValueTo, r.Description, r.IsMandatory, r.IsActive
+        })
+    });
 }).WithTags("Admin");
 
 app.MapPost("/api/admin/packages", async (InquiryPackage body, ApplicationDbContext db) =>
@@ -1466,7 +1503,22 @@ static object MapPlan(FacilityPlan p) => new
     p.InquiryPackageId,
     p.AmountBasis,
     p.PaymentMethod,
-    p.LatePaymentPenaltyFormula
+    p.LatePaymentPenaltyFormula,
+    p.InterestRateSecondary,
+    p.PenaltyRate,
+    p.HumanReviewDays,
+    p.CustomerDisplayTitle,
+    p.AllowedCategoryCodes,
+    p.ContractTemplateBody,
+    collateralCount = p.RequiredCollaterals?.Count ?? 0,
+    documentCount = p.RequiredDocuments?.Count ?? 0,
+    collaterals = (p.RequiredCollaterals ?? new List<PlanRequiredCollateral>()).Select(c => new {
+        c.Id, c.CollateralType, c.MinCount, c.Title, c.GroupCode, c.Weight,
+        c.MultiplierOfFacility, c.RequiredInquiryPackageId, c.IsMandatory
+    }),
+    documents = (p.RequiredDocuments ?? new List<PlanRequiredDocument>()).Select(d => new {
+        d.Id, d.DocumentType, d.Title, d.IsMandatory, d.GroupCode, d.Weight, d.Description
+    })
 };
 static object MapRequest(FacilityRequest r) => new
 {
@@ -1544,8 +1596,115 @@ app.MapPost("/api/admin/products", async (ProductWriteDto dto, ApplicationDbCont
 }).WithTags("Admin");
 
 
+
+// ===== Admin plan children: collaterals, documents, package items =====
+app.MapGet("/api/admin/plans/{id:guid}", async (Guid id, IAdminPlanService svc) =>
+{
+    var p = await svc.GetByIdAsync(id);
+    return p is null ? Results.NotFound() : Results.Ok(MapPlan(p));
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/plans/{id:guid}/collaterals", async (Guid id, PlanCollateralWriteDto dto, ApplicationDbContext db) =>
+{
+    var plan = await db.FacilityPlans.FirstOrDefaultAsync(p => p.Id == id);
+    if (plan is null) return Results.NotFound();
+    var e = new PlanRequiredCollateral
+    {
+        Id = Guid.NewGuid(), PlanId = id,
+        CollateralType = dto.CollateralType ?? "Guarantor",
+        Title = dto.Title ?? dto.CollateralType,
+        MinCount = dto.MinCount ?? 1,
+        GroupCode = dto.GroupCode, Weight = dto.Weight ?? 1,
+        MultiplierOfFacility = dto.MultiplierOfPrincipalAndInterest,
+        RequiredInquiryPackageId = dto.RequiredInquiryPackageId,
+        CreatedAt = DateTime.UtcNow
+    };
+    db.Set<PlanRequiredCollateral>().Add(e);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { e.Id, e.Title, e.CollateralType });
+}).WithTags("Admin");
+
+app.MapDelete("/api/admin/plans/{planId:guid}/collaterals/{itemId:guid}", async (Guid planId, Guid itemId, ApplicationDbContext db) =>
+{
+    var e = await db.Set<PlanRequiredCollateral>().FirstOrDefaultAsync(x => x.Id == itemId && x.PlanId == planId);
+    if (e is null) return Results.NotFound();
+    db.Remove(e);
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/plans/{id:guid}/documents", async (Guid id, PlanDocumentWriteDto dto, ApplicationDbContext db) =>
+{
+    var plan = await db.FacilityPlans.FirstOrDefaultAsync(p => p.Id == id);
+    if (plan is null) return Results.NotFound();
+    var e = new PlanRequiredDocument
+    {
+        Id = Guid.NewGuid(), PlanId = id,
+        DocumentType = dto.DocumentType ?? "Other",
+        Title = dto.Title ?? dto.DocumentType ?? "مدرک",
+        IsMandatory = dto.IsMandatory ?? true,
+        GroupCode = dto.GroupCode ?? "A", Weight = dto.Weight ?? 1,
+        Description = dto.HelpText,
+        CreatedAt = DateTime.UtcNow
+    };
+    db.Set<PlanRequiredDocument>().Add(e);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { e.Id, e.Title, e.DocumentType });
+}).WithTags("Admin");
+
+app.MapDelete("/api/admin/plans/{planId:guid}/documents/{itemId:guid}", async (Guid planId, Guid itemId, ApplicationDbContext db) =>
+{
+    var e = await db.Set<PlanRequiredDocument>().FirstOrDefaultAsync(x => x.Id == itemId && x.PlanId == planId);
+    if (e is null) return Results.NotFound();
+    db.Remove(e);
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).WithTags("Admin");
+
+app.MapPost("/api/admin/packages/{id:guid}/items", async (Guid id, PackageItemWriteDto dto, ApplicationDbContext db) =>
+{
+    var pkg = await db.Set<InquiryPackage>().FirstOrDefaultAsync(p => p.Id == id);
+    if (pkg is null) return Results.NotFound();
+    if (dto.InquiryDefinitionId == Guid.Empty) return Results.BadRequest(new { message = "استعلام الزامی است" });
+    var e = new InquiryPackageItem
+    {
+        Id = Guid.NewGuid(), PackageId = id,
+        InquiryDefinitionId = dto.InquiryDefinitionId,
+        IsMandatory = dto.IsRequired ?? true,
+        DisplayOrder = dto.DisplayOrder ?? 0,
+        CreatedAt = DateTime.UtcNow
+    };
+    db.Set<InquiryPackageItem>().Add(e);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { e.Id, e.InquiryDefinitionId });
+}).WithTags("Admin");
+
+app.MapDelete("/api/admin/packages/{pkgId:guid}/items/{itemId:guid}", async (Guid pkgId, Guid itemId, ApplicationDbContext db) =>
+{
+    var e = await db.Set<InquiryPackageItem>().FirstOrDefaultAsync(x => x.Id == itemId && x.PackageId == pkgId);
+    if (e is null) return Results.NotFound();
+    db.Remove(e);
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).WithTags("Admin");
+
+app.MapPut("/api/admin/plans/{id:guid}/contract-template", async (Guid id, ContractTemplateDto dto, ApplicationDbContext db) =>
+{
+    var plan = await db.FacilityPlans.FirstOrDefaultAsync(p => p.Id == id);
+    if (plan is null) return Results.NotFound();
+    plan.ContractTemplateBody = dto.Body;
+    plan.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { plan.Id, saved = true });
+}).WithTags("Admin");
+
+
 app.Run();
 
+record PlanCollateralWriteDto(string? CollateralType, string? Title, int? MinCount, string? GroupCode, int? Weight, decimal? MultiplierOfPrincipalAndInterest, Guid? RequiredInquiryPackageId, bool RequireSayyadVerification = false);
+record PlanDocumentWriteDto(string? DocumentType, string? Title, bool? IsMandatory, int? MinCount, string? GroupCode, int? Weight, string? HelpText);
+record PackageItemWriteDto(Guid InquiryDefinitionId, bool? IsRequired = true, int? DisplayOrder = 0);
+record ContractTemplateDto(string? Body, string? Path);
 record ProductWriteDto(string Title, Guid ProductCategoryId, string? Code = null, string? Brand = null, decimal? Price = null, string? ModelYear = null, string? ColorName = null, string? Description = null, string? ImageUrl = null, string? ChassisNo = null, int? StockQuantity = null);
 record AdminReviewDto(bool Approve, string? Note, string? ExpertNote, string? Reviewer, long? FinalGoodsAmountRial);
 record AdminSmsSendDto(Guid TemplateId, List<Guid>? PersonIds, Guid? RequestId, string? RequestNumber, string? UserText, string? WizardStep, string? Amount);

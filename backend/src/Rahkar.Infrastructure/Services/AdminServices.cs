@@ -14,6 +14,7 @@ public class AdminPlanService : IAdminPlanService
         => await _db.FacilityPlans
             .Include(p => p.ProductCategory)
             .Include(p => p.RequiredCollaterals)
+            .Include(p => p.RequiredDocuments)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync(ct);
 

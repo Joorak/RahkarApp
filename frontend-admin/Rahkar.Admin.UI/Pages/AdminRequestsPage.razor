@@ -1,18 +1,17 @@
 @page "/admin-requests"
 @layout AdminLayout
 @inject AdminApiClient Api
-@inject ToastService Toast
 @inject IJSRuntime JS
 
 <div class="admin-page-title">لیست درخواست‌ها</div>
-<div class="text-muted small mb-3">درخواست‌های قراردادشده / جاری / تسویه‌شده در این لیست نمایش داده نمی‌شوند.</div>
+<div class="text-muted small mb-2">درخواست‌های قراردادشده/جاری/تسویه در این لیست نیستند.</div>
 
 <div class="card p-3 mb-3">
     <div class="row g-2 align-items-end">
         <div class="col-md-2">
             <label class="small text-muted">وضعیت</label>
             <select class="form-select" @bind="_status">
-                <option value="">همه (غیرقرارداد)</option>
+                <option value="">همه</option>
                 <option value="Draft">پیش‌نویس</option>
                 <option value="InProgress">در حال تکمیل</option>
                 <option value="UnderReview">در حال بررسی</option>
@@ -21,140 +20,180 @@
             </select>
         </div>
         <div class="col-md-2"><label class="small text-muted">جستجو</label><input class="form-control" @bind="_q" /></div>
-        <div class="col-md-2"><label class="small text-muted">حداقل مبلغ</label><input type="number" class="form-control" @bind="_min" /></div>
-        <div class="col-md-2"><label class="small text-muted">حداکثر مبلغ</label><input type="number" class="form-control" @bind="_max" /></div>
         <div class="col-md-2 form-check mt-4">
             <input type="checkbox" class="form-check-input" id="nr" @bind="_needsReview" />
             <label class="form-check-label" for="nr">فقط نیازمند بررسی</label>
         </div>
-        <div class="col-md-2 d-flex gap-2">
-            <Button Color="Color.Danger" Icon="fa-solid fa-filter" OnClick="Load">فیلتر</Button>
-            <Button Color="Color.Secondary" Icon="fa-solid fa-file-csv" OnClick="ExportCsv">CSV</Button>
-        </div>
+        <div class="col-md-4"><button class="btn btn-danger" @onclick="Load">اعمال فیلتر</button></div>
     </div>
 </div>
 
-@if (!string.IsNullOrEmpty(_msg))
-{
-    <div class="alert alert-info">@_msg</div>
-}
+<div class="admin-toolbar-actions">
+    <button class="btn btn-sm btn-outline-primary" disabled="@(Selected.Count==0)" @onclick="OpenGlance">در یک نگاه</button>
+    <button class="btn btn-sm btn-success" disabled="@(!CanReview)" @onclick="() => OpenReview(true)">تأیید</button>
+    <button class="btn btn-sm btn-outline-danger" disabled="@(!CanReview)" @onclick="() => OpenReview(false)">رد</button>
+    <button class="btn btn-sm btn-outline-success" disabled="@(Selected.Count==0)" @onclick="SendGroupSms">پیامک گروهی</button>
+    <button class="btn btn-sm btn-outline-secondary" @onclick="ExportCsv">CSV</button>
+</div>
 
-<Table TItem="AdminRequestDto" Items="Rows" IsBordered="true" IsStriped="true" IsFixedHeader="true"
-       ShowToolbar="true" ShowColumnList="true"
-       class="card">
+@if (!string.IsNullOrEmpty(_msg)) { <div class="alert alert-info py-2">@_msg</div> }
+
+<Table TItem="AdminRequestDto" Items="Rows" IsBordered="true" IsStriped="true"
+       IsMultipleSelect="true" ShowToolbar="false" ShowDefaultButtons="false"
+       OnSelectedRowsChanged="OnSelected" class="card">
     <TableColumns>
         <TableColumn @bind-Field="@context.RequestNumber" Text="شماره" Sortable="true" Filterable="true" />
         <TableColumn @bind-Field="@context.CustomerName" Text="مشتری" Filterable="true" />
         <TableColumn @bind-Field="@context.CustomerMobile" Text="موبایل" />
         <TableColumn @bind-Field="@context.PlanTitle" Text="طرح" />
         <TableColumn @bind-Field="@context.Status" Text="وضعیت" Sortable="true">
-            <Template Context="v">
-                <span class="badge-status @StatusClass(v.Value)">@StatusFa(v.Value)</span>
-            </Template>
+            <Template Context="v"><span class="badge-status @StatusClass(v.Value)">@StatusFa(v.Value)</span></Template>
         </TableColumn>
         <TableColumn @bind-Field="@context.CreatedAt" Text="تاریخ درخواست" Sortable="true">
             <Template Context="v">@JalaliDate.Format(v.Value)</Template>
         </TableColumn>
-        <TableColumn @bind-Field="@context.FacilityAmountRial" Text="مبلغ" Sortable="true">
+        <TableColumn @bind-Field="@context.FacilityAmountRial" Text="مبلغ">
             <Template Context="v">@((v.Value ?? 0).ToString("N0"))</Template>
-        </TableColumn>
-        <TableColumn @bind-Field="@context.Id" Text="عملیات">
-            <Template Context="v">
-                @{
-                    var row = Rows?.FirstOrDefault(x => x.Id == v.Value);
-                }
-                @if (row is not null)
-                {
-                    <div class="btn-group btn-group-sm">
-                        @if (row.NeedsReview || string.Equals(row.Status, "UnderReview", StringComparison.OrdinalIgnoreCase))
-                        {
-                            <button class="btn btn-success" @onclick="() => Review(row, true)">تأیید</button>
-                            <button class="btn btn-outline-danger" @onclick="() => Review(row, false)">رد</button>
-                        }
-                        <button class="btn btn-outline-primary" @onclick="() => OpenSms(row)">پیامک</button>
-                    </div>
-                }
-            </Template>
         </TableColumn>
     </TableColumns>
 </Table>
 
+@if (_reviewOpen)
+{
+    <div class="admin-glance">
+        <h5>@(_reviewApprove ? "تأیید درخواست" : "رد درخواست")</h5>
+        <p class="small text-muted">@Selected.FirstOrDefault()?.RequestNumber — @Selected.FirstOrDefault()?.CustomerName</p>
+        <label class="small">توضیحات کارشناس</label>
+        <textarea class="form-control mb-2" rows="3" @bind="_reviewNote"></textarea>
+        <div class="d-flex gap-2">
+            <button class="btn btn-danger" @onclick="SubmitReview">ثبت</button>
+            <button class="btn btn-outline-secondary" @onclick="() => _reviewOpen = false">انصراف</button>
+        </div>
+    </div>
+}
+
+@if (_glance is not null)
+{
+    <div class="admin-glance">
+        <div class="d-flex justify-content-between">
+            <h5>در یک نگاه — @_glance.RequestNumber</h5>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="() => _glance = null">بستن</button>
+        </div>
+        <div class="row g-3">
+            <div class="col-md-4"><div class="section-title">مشتری</div><div>@_glance.CustomerName</div><div class="small text-muted" dir="ltr">@_glance.CustomerMobile</div></div>
+            <div class="col-md-4"><div class="section-title">طرح / گروه</div><div>@_glance.PlanTitle</div><div class="small text-muted">@_glance.CategoryTitle</div></div>
+            <div class="col-md-4"><div class="section-title">وضعیت</div><span class="badge-status @StatusClass(_glance.Status)">@StatusFa(_glance.Status)</span>
+                <div class="small mt-1">تاریخ: @JalaliDate.Format(_glance.CreatedAt)</div>
+            </div>
+            <div class="col-md-4"><div class="section-title">مبلغ درخواستی</div><div dir="ltr">@((_glance.RequestedAmount ?? 0).ToString("N0"))</div></div>
+            <div class="col-md-4"><div class="section-title">مبلغ تسهیلات</div><div dir="ltr">@((_glance.FacilityAmountRial ?? 0).ToString("N0"))</div></div>
+            <div class="col-md-4"><div class="section-title">اقساط / نرخ</div><div>@_glance.InstallmentCount — @_glance.InterestRate%</div></div>
+            <div class="col-md-12"><div class="section-title">مرحله ویزارد</div><div>@(_glance.WizardStep ?? "—")</div></div>
+        </div>
+        @if (_glance.NeedsReview || string.Equals(_glance.Status, "UnderReview", StringComparison.OrdinalIgnoreCase))
+        {
+            <hr />
+            <label class="small">توضیح کارشناس برای تأیید/رد</label>
+            <textarea class="form-control mb-2" rows="2" @bind="_reviewNote"></textarea>
+            <div class="d-flex gap-2">
+                <button class="btn btn-success" @onclick="() => GlanceReview(true)">تأیید</button>
+                <button class="btn btn-outline-danger" @onclick="() => GlanceReview(false)">رد</button>
+            </div>
+        }
+    </div>
+}
+
 @code {
     List<AdminRequestDto>? Rows = new();
-    string? _status, _q, _msg;
-    decimal? _min, _max;
-    bool _needsReview;
+    List<AdminRequestDto> Selected = new();
+    AdminRequestDto? _glance;
+    string? _status, _q, _msg, _reviewNote;
+    bool _needsReview, _reviewOpen, _reviewApprove;
+
+    bool CanReview => Selected.Count == 1 && (
+        Selected[0].NeedsReview ||
+        string.Equals(Selected[0].Status, "UnderReview", StringComparison.OrdinalIgnoreCase));
 
     protected override async Task OnInitializedAsync() => await Load();
+
+    Task OnSelected(List<AdminRequestDto> rows) { Selected = rows; return Task.CompletedTask; }
 
     async Task Load()
     {
         var qs = new List<string>();
         if (!string.IsNullOrWhiteSpace(_status)) qs.Add("status=" + Uri.EscapeDataString(_status));
         if (!string.IsNullOrWhiteSpace(_q)) qs.Add("q=" + Uri.EscapeDataString(_q));
-        if (_min is decimal mn) qs.Add("minAmount=" + mn);
-        if (_max is decimal mx) qs.Add("maxAmount=" + mx);
         if (_needsReview) qs.Add("needsReview=true");
-        try
-        {
-            Rows = await Api.GetRequestsAsync(string.Join("&", qs)) ?? new();
-        }
-        catch (Exception ex)
-        {
-            _msg = ex.Message;
-            Rows = new();
-        }
+        try { Rows = await Api.GetRequestsAsync(string.Join("&", qs)) ?? new(); }
+        catch (Exception ex) { _msg = ex.Message; Rows = new(); }
     }
 
-    async Task Review(AdminRequestDto r, bool approve)
+    void OpenGlance()
+    {
+        _glance = Selected.FirstOrDefault();
+        _reviewNote = null;
+    }
+
+    void OpenReview(bool approve)
+    {
+        if (!CanReview) return;
+        _reviewApprove = approve;
+        _reviewOpen = true;
+        _reviewNote = null;
+    }
+
+    async Task SubmitReview()
+    {
+        var r = Selected.FirstOrDefault();
+        if (r is null) return;
+        await DoReview(r, _reviewApprove);
+        _reviewOpen = false;
+    }
+
+    async Task GlanceReview(bool approve)
+    {
+        if (_glance is null) return;
+        await DoReview(_glance, approve);
+        _glance = null;
+    }
+
+    async Task DoReview(AdminRequestDto r, bool approve)
     {
         var (ok, msg) = await Api.PostAsync($"/api/admin/requests/{r.Id}/review",
-            new { approve, note = approve ? "تأیید" : "رد", reviewer = "admin" });
+            new { approve, note = _reviewNote ?? (approve ? "تأیید" : "رد"), expertNote = _reviewNote, reviewer = "admin" });
         _msg = ok ? (approve ? "تأیید شد" : "رد شد") : msg;
         await Load();
     }
 
-    async Task OpenSms(AdminRequestDto r)
+    async Task SendGroupSms()
     {
         var templates = await Api.GetSmsTemplatesAsync() ?? new();
         var t = templates.FirstOrDefault();
-        if (t is null) { _msg = "الگوی پیامک تعریف نشده است."; return; }
-        var (ok, msg) = await Api.SendSmsAsync(new {
-            templateId = t.Id,
-            requestId = r.Id,
-            requestNumber = r.RequestNumber,
-            personIds = new[] { r.CustomerId },
-            userText = $"پیگیری درخواست {r.RequestNumber}"
-        });
-        _msg = ok ? $"پیامک برای {r.CustomerName} ارسال شد." : msg;
+        if (t is null) { _msg = "الگوی پیامک تعریف نشده."; return; }
+        var n = 0;
+        foreach (var r in Selected)
+        {
+            var (ok, _) = await Api.SendSmsAsync(new { templateId = t.Id, requestId = r.Id, requestNumber = r.RequestNumber, personIds = new[] { r.CustomerId }, userText = $"پیگیری {r.RequestNumber}" });
+            if (ok) n++;
+        }
+        _msg = $"پیامک گروهی: {n} از {Selected.Count}";
     }
 
     async Task ExportCsv()
     {
         if (Rows is null) return;
-        var sb = new System.Text.StringBuilder();
-        sb.AppendLine("RequestNumber,Customer,Plan,Amount,Status,CreatedAt");
-        foreach (var r in Rows)
-            sb.AppendLine($"{r.RequestNumber},{r.CustomerName},{r.PlanTitle},{r.FacilityAmountRial ?? (long?)r.RequestedAmount},{r.Status},{JalaliDate.Format(r.CreatedAt)}");
-        await JS.InvokeVoidAsync("eval",
-            $"var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(`{sb.ToString().Replace("`","'")}`);a.download='requests.csv';a.click();");
+        var sb = new System.Text.StringBuilder("RequestNumber,Customer,Status,CreatedAt\n");
+        foreach (var r in Rows) sb.AppendLine($"{r.RequestNumber},{r.CustomerName},{r.Status},{JalaliDate.Format(r.CreatedAt)}");
+        await JS.InvokeVoidAsync("eval", $"var a=document.createElement('a');a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(`{sb}`);a.download='requests.csv';a.click();");
     }
 
     static string StatusFa(string? s) => (s ?? "").ToLowerInvariant() switch
     {
-        "draft" => "پیش‌نویس",
-        "inprogress" => "در حال تکمیل",
-        "underreview" => "در حال بررسی",
-        "approved" => "تأیید شده",
-        "rejected" => "رد شده",
-        _ => s ?? "—"
+        "draft" => "پیش‌نویس", "inprogress" => "در حال تکمیل", "underreview" => "در حال بررسی",
+        "approved" => "تأیید شده", "rejected" => "رد شده", _ => s ?? "—"
     };
-
     static string StatusClass(string? s) => (s ?? "").ToLowerInvariant() switch
     {
-        "approved" => "approved",
-        "rejected" => "rejected",
-        "underreview" => "underreview",
-        _ => "default"
+        "approved" => "approved", "rejected" => "rejected", "underreview" => "underreview", _ => "default"
     };
 }

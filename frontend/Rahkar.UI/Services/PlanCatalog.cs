@@ -282,7 +282,7 @@ public class PlanCatalog
             }
         }
         if (rows.Count == 0)
-            rows = WizardDefaults.DefaultCollaterals();
+            rows = new List<CollateralRow>();
         return rows;
     }
 
