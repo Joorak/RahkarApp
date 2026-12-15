@@ -163,6 +163,15 @@ public class PlanCollateralItemDto
     public int Weight { get; set; }
 }
 
+public class PlanGroupReqDto
+{
+    public Guid Id { get; set; }
+    public string? Kind { get; set; }
+    public string? GroupCode { get; set; }
+    public int MinCount { get; set; }
+    public string? Description { get; set; }
+}
+
 public class PlanDocumentItemDto
 {
     public Guid Id { get; set; }
@@ -220,6 +229,11 @@ public class PlanDto
     public int DocumentCount { get; set; }
     public List<PlanCollateralItemDto>? Collaterals { get; set; }
     public List<PlanDocumentItemDto>? Documents { get; set; }
+    public List<PlanGroupReqDto>? GroupRequirements { get; set; }
+    public string? DocumentGroupMode { get; set; }
+    public int? DocumentMinTotalWeight { get; set; }
+    public string? CollateralGroupMode { get; set; }
+    public int? CollateralMinTotalWeight { get; set; }
 }
 
 public class InquiryDefDto

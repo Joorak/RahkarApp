@@ -35,6 +35,9 @@ public sealed class PlanDocumentRequirement
     public string DocumentType { get; set; } = "";
     public string Title { get; set; } = "";
     public bool IsMandatory { get; set; } = true;
+    public string GroupCode { get; set; } = "A";
+    public int Weight { get; set; } = 1;
+    public string? HelpText { get; set; }
     public bool Uploaded { get; set; }
     public string? FileName { get; set; }
 }
@@ -67,14 +70,14 @@ public static class WizardDefaults
         new() { Type = "چک صیادی", Result = "در انتظار ثبت" }
     ];
 
-    public static List<PlanDto> DemoPlans() =>
+        public static List<PlanDto> DemoPlans() =>
     [
-        new(Guid.NewGuid(), "P1", "ایران خودرو - نقدی اعتباری", "بدون ضامن با چک صیادی", 26, true, false, null, 60, 12, 36, "چک صیادی", null),
-        new(Guid.NewGuid(), "P2", "خودرو کارکرده - ایران‌خودرو", "تا سقف ۵ میلیارد", 23, true, false, 5_000_000_000, 50, 12, 36, "۲ ضامن معتبر", null),
-        new(Guid.NewGuid(), "P3", "خودرو صفر - تا ۱۰ میلیارد ریال", "نرخ و بازپرداخت توافقی", null, true, true, 10_000_000_000, null, 6, 48, "وثیقه ملکی / چک", null),
-        new(Guid.NewGuid(), "P4", "ایران خودرو - خودروهای فرسوده", "نیاز به تاییدیه اسقاط", 18, true, false, null, 70, 12, 36, "۱ ضامن رسمی", null),
-        new(Guid.NewGuid(), "H1", "لوازم خانگی اقساطی", "ویژه گروه لوازم خانگی", 22, true, false, null, 80, 6, 24, "۱ ضامن", null),
-        new(Guid.NewGuid(), "D1", "دیجیتال اعتباری", "ویژه کالای دیجیتال", 24, true, false, null, 70, 6, 18, "چک صیادی", null)
+        new() { Id = Guid.NewGuid(), Code = "P1", Title = "ایران خودرو - نقدی اعتباری", Description = "بدون ضامن با چک صیادی", InterestRate = 26, IsActive = true, MinInstallments = 12, MaxInstallments = 36, PaymentMethod = "چک صیادی" },
+        new() { Id = Guid.NewGuid(), Code = "P2", Title = "خودرو کارکرده - ایران‌خودرو", Description = "تا سقف ۵ میلیارد", InterestRate = 23, IsActive = true, MaxAmount = 5_000_000_000, MaxPercentageOfInvoice = 50, MinInstallments = 12, MaxInstallments = 36, PaymentMethod = "۲ ضامن معتبر" },
+        new() { Id = Guid.NewGuid(), Code = "P3", Title = "خودرو صفر - تا ۱۰ میلیارد ریال", Description = "نرخ و بازپرداخت توافقی", IsActive = true, IsNegotiableRate = true, MaxAmount = 10_000_000_000, MinInstallments = 6, MaxInstallments = 48, PaymentMethod = "وثیقه ملکی / چک" },
+        new() { Id = Guid.NewGuid(), Code = "P4", Title = "ایران خودرو - خودروهای فرسوده", Description = "نیاز به تاییدیه اسقاط", InterestRate = 18, IsActive = true, MaxPercentageOfInvoice = 70, MinInstallments = 12, MaxInstallments = 36, PaymentMethod = "۱ ضامن رسمی" },
+        new() { Id = Guid.NewGuid(), Code = "H1", Title = "لوازم خانگی اقساطی", Description = "ویژه گروه لوازم خانگی", InterestRate = 22, IsActive = true, MaxPercentageOfInvoice = 80, MinInstallments = 6, MaxInstallments = 24, PaymentMethod = "۱ ضامن" },
+        new() { Id = Guid.NewGuid(), Code = "D1", Title = "دیجیتال اعتباری", Description = "ویژه کالای دیجیتال", InterestRate = 24, IsActive = true, MaxPercentageOfInvoice = 70, MinInstallments = 6, MaxInstallments = 18, PaymentMethod = "چک صیادی" }
     ];
 
     /// <summary>فیلتر طرح بر اساس کد گروه کالای سبد</summary>

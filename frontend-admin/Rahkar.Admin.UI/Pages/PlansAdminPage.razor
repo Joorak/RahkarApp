@@ -75,6 +75,43 @@
                     }
                 </ul>
             </div>
+            <div class="col-md-12">
+                <div class="section-title">سیاست گروه (AND/OR وزنی)</div>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-3">
+                        <label class="small">حالت مدارک</label>
+                        <select class="form-select form-select-sm" @bind="_docMode">
+                            <option value="PerGroupMinCount">حداقل در هر گروه</option>
+                            <option value="TotalWeight">جمع وزن</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2"><label class="small">حداقل وزن مدارک</label><input type="number" class="form-control form-control-sm" @bind="_docMinWeight" /></div>
+                    <div class="col-md-3">
+                        <label class="small">حالت تضامین</label>
+                        <select class="form-select form-select-sm" @bind="_colMode">
+                            <option value="PerGroupMinCount">حداقل در هر گروه</option>
+                            <option value="TotalWeight">جمع وزن</option>
+                        </select>
+                    </div>
+                    <div class="col-md-2"><label class="small">حداقل وزن تضامین</label><input type="number" class="form-control form-control-sm" @bind="_colMinWeight" /></div>
+                    <div class="col-md-2 d-flex align-items-end"><button class="btn btn-sm btn-outline-primary w-100" @onclick="SavePolicy">ذخیره سیاست</button></div>
+                </div>
+                <div class="input-group input-group-sm mb-2">
+                    <select class="form-select" @bind="_grpKind"><option value="Document">مدرک</option><option value="Collateral">تضمین</option></select>
+                    <input class="form-control" placeholder="کد گروه (A)" @bind="_grpCode" />
+                    <input type="number" class="form-control" placeholder="حداقل تعداد" @bind="_grpMin" />
+                    <button class="btn btn-outline-primary" @onclick="AddGroupReq">افزودن قاعده گروه</button>
+                </div>
+                <ul class="list-group list-group-sm mb-3">
+                    @foreach (var g in Selected.GroupRequirements ?? new())
+                    {
+                        <li class="list-group-item d-flex justify-content-between">
+                            <span>@g.Kind / گروه @g.GroupCode — حداقل @g.MinCount</span>
+                            <button class="btn btn-sm btn-link text-danger" @onclick="() => DelGroupReq(g.Id)">حذف</button>
+                        </li>
+                    }
+                </ul>
+            </div>
             <div class="col-md-6">
                 <div class="section-title">مدارک الزامی</div>
                 <div class="input-group input-group-sm mb-2">
@@ -141,6 +178,8 @@
     bool _editOpen, _childrenOpen, _templateOpen, _busy, _ok, _active = true, _requiresExpert = true;
     string _code = "", _title = "", _customerTitle = "", _desc = "", _cats = "", _packageId = "", _templateBody = "";
     string _colType = "", _colTitle = "", _docType = "", _docTitle = "";
+    string _docMode = "PerGroupMinCount", _colMode = "PerGroupMinCount", _grpKind = "Document", _grpCode = "A";
+    int? _docMinWeight, _colMinWeight; int _grpMin = 1;
     decimal? _rate = 23, _rate2 = 18, _penaltyRate = 6, _maxAmount, _maxPct = 70;
     int _minInst = 6, _maxInst = 36, _humanDays = 3;
     string? _msg;
@@ -267,6 +306,33 @@
     }
 
     void InsertParam(string p) => _templateBody = (_templateBody ?? "") + " " + p;
+
+    async Task SavePolicy()
+    {
+        if (Selected is null) return;
+        var (ok, msg) = await Api.PutAsync($"/api/admin/plans/{Selected.Id}/requirement-policy", new {
+            documentGroupMode = _docMode, collateralGroupMode = _colMode,
+            documentMinTotalWeight = _docMinWeight, collateralMinTotalWeight = _colMinWeight
+        });
+        _ok = ok; _msg = ok ? "سیاست گروه ذخیره شد" : msg;
+    }
+
+    async Task AddGroupReq()
+    {
+        if (Selected is null) return;
+        var (ok, msg) = await Api.PostAsync($"/api/admin/plans/{Selected.Id}/group-requirements", new {
+            kind = _grpKind, groupCode = _grpCode, minCount = _grpMin
+        });
+        _ok = ok; _msg = ok ? "قاعده گروه اضافه شد" : msg;
+        if (ok) await OpenChildren();
+    }
+
+    async Task DelGroupReq(Guid id)
+    {
+        if (Selected is null) return;
+        await Api.DeleteAsync($"/api/admin/plans/{Selected.Id}/group-requirements/{id}");
+        await OpenChildren();
+    }
 
     async Task SaveTemplate()
     {

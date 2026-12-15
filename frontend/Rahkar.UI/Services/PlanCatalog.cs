@@ -34,22 +34,112 @@ public sealed class PlanDefinition
     public List<PlanDocumentRequirement> Documents { get; set; } = new();
     /// <summary>قواعد احراز بر اساس خروجی استعلام (عدد/متن/آبجکت/لیست)</summary>
     public List<EligRule> EligibilityRules { get; set; } = new();
+    public List<PlanGroupRequirementView> GroupRequirements { get; set; } = new();
+    public Guid? InquiryPackageId { get; set; }
+    public string DocumentGroupMode { get; set; } = "PerGroupMinCount";
+    public int? DocumentMinTotalWeight { get; set; }
+    public string CollateralGroupMode { get; set; } = "PerGroupMinCount";
+    public int? CollateralMinTotalWeight { get; set; }
 
-    public PlanDto ToDto() => new(
-        Id, Code, Title, Description, InterestRate, true, IsNegotiableRate,
-        MaxAmount, MaxPercentageOfInvoice, MinInstallments, MaxInstallments,
-        PaymentMethod, null);
+    public static PlanDefinition FromApi(PlanDto p)
+    {
+        var def = new PlanDefinition
+        {
+            Id = p.Id,
+            Code = p.Code ?? "",
+            Title = p.CustomerDisplayTitle ?? p.Title ?? "",
+            Description = p.Description,
+            InterestRate = p.InterestRate,
+            IsNegotiableRate = p.IsNegotiableRate,
+            MaxAmount = p.MaxAmount,
+            MaxPercentageOfInvoice = p.MaxPercentageOfInvoice,
+            MinInstallments = p.MinInstallments,
+            MaxInstallments = p.MaxInstallments,
+            PaymentMethod = p.PaymentMethod,
+            HumanReviewDays = p.HumanReviewDays,
+            InquiryPackageId = p.InquiryPackageId,
+            DocumentGroupMode = p.DocumentGroupMode ?? "PerGroupMinCount",
+            DocumentMinTotalWeight = p.DocumentMinTotalWeight,
+            CollateralGroupMode = p.CollateralGroupMode ?? "PerGroupMinCount",
+            CollateralMinTotalWeight = p.CollateralMinTotalWeight,
+            AllowedCategoryCodes = string.IsNullOrWhiteSpace(p.AllowedCategoryCodes)
+                ? new List<string>()
+                : p.AllowedCategoryCodes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList()
+        };
+        foreach (var c in p.Collaterals ?? new())
+        {
+            def.Collaterals.Add(new PlanCollateralRule
+            {
+                CollateralType = c.CollateralType ?? c.Title ?? "",
+                Title = c.Title,
+                MinCount = c.MinCount,
+                MaxCount = c.MaxCount,
+                IsMandatory = c.IsMandatory,
+                GroupCode = c.GroupCode ?? "A",
+                Weight = c.Weight,
+                MultiplierOfFacility = c.MultiplierOfFacility,
+                AlternativeGroupCode = c.AlternativeGroupCode,
+                MinAmountRial = c.MinAmountRial,
+                Conditions = c.Conditions
+            });
+        }
+        foreach (var d in p.Documents ?? new())
+        {
+            def.Documents.Add(new PlanDocumentRequirement
+            {
+                DocumentType = d.DocumentType ?? d.Title ?? "",
+                Title = d.Title ?? d.DocumentType ?? "",
+                IsMandatory = d.IsMandatory,
+                GroupCode = d.GroupCode ?? "A",
+                Weight = d.Weight,
+                HelpText = d.Description
+            });
+        }
+        foreach (var g in p.GroupRequirements ?? new())
+        {
+            def.GroupRequirements.Add(new PlanGroupRequirementView
+            {
+                Kind = g.Kind ?? "Document",
+                GroupCode = g.GroupCode ?? "A",
+                MinCount = g.MinCount,
+                Description = g.Description
+            });
+        }
+        return def;
+    }
+
+    public PlanDto ToDto() => new()
+    {
+        Id = Id, Code = Code, Title = Title, Description = Description,
+        InterestRate = InterestRate, IsActive = true, IsNegotiableRate = IsNegotiableRate,
+        MaxAmount = MaxAmount, MaxPercentageOfInvoice = MaxPercentageOfInvoice,
+        MinInstallments = MinInstallments, MaxInstallments = MaxInstallments,
+        PaymentMethod = PaymentMethod
+    };
 }
 
 public sealed class PlanCollateralRule
 {
     public string CollateralType { get; set; } = "";
+    public string? Title { get; set; }
     public int MinCount { get; set; } = 1;
     public int? MaxCount { get; set; }
     public bool IsMandatory { get; set; } = true;
     public string? Conditions { get; set; }
     public long? MinAmountRial { get; set; }
     public long? MaxAmountRial { get; set; }
+    public string GroupCode { get; set; } = "A";
+    public int Weight { get; set; } = 1;
+    public decimal? MultiplierOfFacility { get; set; }
+    public string? AlternativeGroupCode { get; set; }
+}
+
+public sealed class PlanGroupRequirementView
+{
+    public string Kind { get; set; } = "Document";
+    public string GroupCode { get; set; } = "A";
+    public int MinCount { get; set; } = 1;
+    public string? Description { get; set; }
 }
 
 /// <summary>خلاصه نتایج استعلام برای فیلتر طرح</summary>

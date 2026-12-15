@@ -15,6 +15,7 @@ public class AdminPlanService : IAdminPlanService
             .Include(p => p.ProductCategory)
             .Include(p => p.RequiredCollaterals)
             .Include(p => p.RequiredDocuments)
+            .Include(p => p.GroupRequirements)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync(ct);
 

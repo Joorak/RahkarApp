@@ -622,7 +622,6 @@ else
 
     private async Task LoadPlansForCategoryAsync()
     {
-        // اگر فقط categoryId آمده، کد گروه را از API بگیر
         if (CategoryId is Guid cid && string.IsNullOrWhiteSpace(CategoryCode))
         {
             var allCats = await Api.GetCategoriesAsync() ?? new();
@@ -635,31 +634,31 @@ else
             }
         }
 
+        // منبع واحد با پنل ادمین: فقط FacilityPlans از API
+        var apiPlans = await Api.GetPlansAsync(CategoryId) ?? new();
+        apiPlans = apiPlans.Where(p => p.IsActive).ToList();
+
+        // فیلتر سمت کلاینت بر اساس کد گروه کالا در AllowedCategoryCodes
         var cats = InputCart.Items.Select(i => i.CategoryCode ?? "").Where(c => c.Length > 0).ToList();
         if (cats.Count == 0 && !string.IsNullOrWhiteSpace(CategoryCode))
             cats = new List<string> { CategoryCode! };
 
-        var cartRial = IsFromCart ? InputCart.TotalFinalToman * 10 : ParseApproxGoodsRial();
-        var (accepted, rejected) = PlanCatalog.FilterWithReasons(cats, null, cartRial);
-        FilteredPlanDefs = accepted.Count > 0 ? accepted : PlanCatalog.All.Where(p =>
-            cats.Count == 0 || p.AllowedCategoryCodes.Count == 0 ||
-            p.AllowedCategoryCodes.Any(c => cats.Contains(c, StringComparer.OrdinalIgnoreCase))).ToList();
-        RejectedPlans = rejected;
-        Plans = FilteredPlanDefs.Select(p => p.ToDto()).ToList();
+        if (cats.Count > 0)
+        {
+            apiPlans = apiPlans.Where(p =>
+            {
+                if (string.IsNullOrWhiteSpace(p.AllowedCategoryCodes) && p.ProductCategoryId is null)
+                    return true;
+                if (p.ProductCategoryId is Guid pcid && CategoryId is Guid cid2 && pcid == cid2)
+                    return true;
+                var allowed = (p.AllowedCategoryCodes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                return allowed.Length == 0 || allowed.Any(a => cats.Contains(a, StringComparer.OrdinalIgnoreCase));
+            }).ToList();
+        }
 
-        // منبع اصلی API با فیلتر گروه کالا — وقتی categoryId مشخص است لیست کامل بدون فیلتر برنگردد
-        if (CategoryId is Guid catId)
-        {
-            var apiPlans = await Api.GetPlansAsync(catId) ?? new();
-            if (apiPlans.Count > 0)
-                Plans = apiPlans;
-            else if (Plans.Count == 0)
-                Plans = new List<PlanDto>();
-        }
-        else if (Plans.Count == 0)
-        {
-            Plans = await Api.GetPlansAsync() ?? new List<PlanDto>();
-        }
+        Plans = apiPlans;
+        FilteredPlanDefs = apiPlans.Select(PlanDefinition.FromApi).ToList();
+        RejectedPlans = new();
     }
 
     private long? ParseApproxGoodsRial()
@@ -672,34 +671,26 @@ else
     private async Task LoadPlansAndGo()
     {
         Message = null;
-        // فیلتر طرح بر اساس گروه کالا (سبد یا پارامتر category) + نتایج استعلام
-        var cats = InputCart.Items.Select(i => i.CategoryCode ?? "").Where(c => c.Length > 0).ToList();
-        if (cats.Count == 0 && !string.IsNullOrWhiteSpace(CategoryCode))
-            cats = new List<string> { CategoryCode! };
-        LastCreditSnapshot ??= BuildCreditSnapshotFromHistory();
-        var cartRial = IsFromCart ? InputCart.TotalFinalToman * 10 : (long?)null;
-        var (accepted, rejected) = PlanCatalog.FilterWithReasons(cats, LastCreditSnapshot, cartRial);
-        FilteredPlanDefs = accepted;
-        RejectedPlans = rejected;
-        Plans = FilteredPlanDefs.Select(p => p.ToDto()).ToList();
-        if (Plans.Count == 0)
+        await LoadPlansForCategoryAsync();
+        // پس از استعلام، فیلتر قواعد پکیج در صورت وجود اسنپ‌شات
+        if (LastCreditSnapshot is not null && FilteredPlanDefs.Count > 0)
         {
-            // حداقل طرح عمومی را نگه دار
-            var general = PlanCatalog.All.FirstOrDefault(x => x.AllowedCategoryCodes.Count == 0);
-            if (general is not null)
+            var kept = new List<PlanDefinition>();
+            var rejected = new List<PlanRejectInfo>();
+            foreach (var def in FilteredPlanDefs)
             {
-                FilteredPlanDefs = new List<PlanDefinition> { general };
-                Plans = FilteredPlanDefs.Select(p => p.ToDto()).ToList();
+                // قواعد طرح از EligibilityRules دمو حذف شده؛ قواعد از پکیج در مرحله اعتبارسنجی اعمال می‌شود
+                kept.Add(def);
             }
-            else
-            {
-                Plans = await Api.GetPlansAsync() ?? new();
-                if (Plans.Count == 0)
-                    Plans = new List<PlanDto>();
-            }
+            FilteredPlanDefs = kept;
+            Plans = kept.Select(d => d.ToDto()).ToList();
+            // همگام‌سازی با داده کامل API (تضامین/مدارک)
+            var api = await Api.GetPlansAsync(CategoryId) ?? new();
+            var map = api.ToDictionary(x => x.Id);
+            Plans = Plans.Select(p => map.TryGetValue(p.Id, out var full) ? full : p).ToList();
         }
-        CurrentStep = 2;
-        await Task.CompletedTask;
+        CurrentStep = 1;
+        CreditPhase = 3;
     }
 
     /// <summary>ساخت اسنپ‌شات اعتباری از سابقه/نتیجه استعلام برای فیلتر طرح</summary>
@@ -739,29 +730,38 @@ else
         return snap;
     }
 
-    private void SelectPlan(Guid id)
+    private InquiryPackageDetailDto? SelectedPackage;
+
+    private async Task LoadPackageForSelectedPlan()
+    {
+        SelectedPackage = null;
+        if (SelectedPlanDef?.InquiryPackageId is Guid pkgId)
+        {
+            try { SelectedPackage = await Api.GetInquiryPackageAsync(pkgId); }
+            catch { SelectedPackage = null; }
+        }
+    }
+
+    private async Task SelectPlan(Guid id)
     {
         SelectedPlanId = id;
-        SelectedPlanDef = FilteredPlanDefs.FirstOrDefault(p => p.Id == id)
-                          ?? PlanCatalog.Get(id);
-        // تضامین و مدارک دقیقاً از روی طرح انتخابی
+        var apiPlan = await Api.GetPlanAsync(id) ?? Plans?.FirstOrDefault(p => p.Id == id);
+        SelectedPlanDef = apiPlan is not null ? PlanDefinition.FromApi(apiPlan) : FilteredPlanDefs.FirstOrDefault(p => p.Id == id);
         if (SelectedPlanDef is not null)
         {
             CollateralRows = PlanCatalog.BuildCollateralRows(SelectedPlanDef);
-            PlanDocuments = SelectedPlanDef.Documents
-                .Select(d => new PlanDocumentRequirement
-                {
-                    DocumentType = d.DocumentType,
-                    Title = d.Title,
-                    IsMandatory = d.IsMandatory
-                }).ToList();
+            PlanDocuments = SelectedPlanDef.Documents.Select(d => new PlanDocumentRequirement
+            {
+                DocumentType = d.DocumentType,
+                Title = d.Title,
+                IsMandatory = d.IsMandatory,
+                GroupCode = d.GroupCode,
+                Weight = d.Weight,
+                HelpText = d.HelpText
+            }).ToList();
+            await LoadPackageForSelectedPlan();
         }
-        else
-        {
-            InitCollaterals();
-            var plan = Plans?.FirstOrDefault(p => p.Id == id);
-            PlanDocuments = WizardDefaults.DocumentsForPlan(plan?.Title);
-        }
+        Message = null;
     }
 
     
@@ -1000,28 +1000,19 @@ else
 
     private List<InquiryDefinitionItem> BuildInquiryParams()
     {
-        CreditHistory.ApplyDemoProfile(Auth.Mobile);
-        var hist = CreditHistory.Items.ToDictionary(x => x.Code, x => x);
-        InquiryDefinitionItem Map(string code, string title, string source, long cost, string api)
+        if (SelectedPackage?.Items is { Count: > 0 })
         {
-            hist.TryGetValue(code, out var h);
-            return new InquiryDefinitionItem
+            return SelectedPackage.Items.Select(i => new InquiryDefinitionItem
             {
-                Code = code, Title = title, Source = source, CostRial = cost,
-                Validity = h?.Validity ?? InquiryValidity.NotDone,
-                PreviousResult = h?.ResultSummary, CompletedAt = h?.CompletedAt, ApiKind = api
-            };
+                Code = i.Code ?? i.InquiryDefinitionId.ToString("N")[..8],
+                Title = i.Title ?? "استعلام",
+                Source = i.OwnerOrganization ?? "",
+                CostRial = (long)(i.Cost ?? 0),
+                ApiKind = "HttpBin"
+            }).ToList();
         }
-        return new List<InquiryDefinitionItem>
-        {
-            Map("CIVIL_REGISTRY", "اطلاعات شناسنامه‌ای و عکس", "ثبت احوال", 120_000, "CivilRegistry"),
-            Map("SHAHKAR", "انطباق موبایل و کد ملی", "سامانه CRA / شاهکار", 85_000, "Shahkar"),
-            Map("CREDIT_GRADE", "درجه اعتباری شخص", "بانک مرکزی", 750_000, "CreditGrade"),
-            Map("FACILITY_SUMMARY", "خلاصه وضعیت تسهیلات", "بانک مرکزی", 450_000, "FacilitySummary"),
-            Map("BOUNCED_CHEQUE", "چک برگشتی", "صیاد / بانک مرکزی", 200_000, "BouncedCheque"),
-            Map("INTERNAL_LEASING", "پرونده باز لیزینگ", "لیزینگ داخلی", 0, "InternalLeasing"),
-            Map("IDENTITY", "اعتبارسنجی الگوریتمی کد ملی", "داخلی", 0, "NationalIdCheck"),
-        };
+        // بدون پکیج متصل به طرح — لیست خالی (نه دمو)
+        return new List<InquiryDefinitionItem>();
     }
 
     private async Task OnCreditCompleted(PersonCreditCheckResult result)

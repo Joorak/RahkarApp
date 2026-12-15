@@ -43,6 +43,12 @@ public class RahkarApiClient
         return (false, null, body?.Message ?? "خطا در ورود");
     }
 
+    public Task<InquiryPackageDetailDto?> GetInquiryPackageAsync(Guid id)
+        => _http.GetFromJsonAsync<InquiryPackageDetailDto>($"/api/inquiry-packages/{id}", JsonOpts);
+
+    public Task<PlanDto?> GetPlanAsync(Guid id)
+        => _http.GetFromJsonAsync<PlanDto>($"/api/plans/{id}", JsonOpts);
+
     public Task<List<PlanDto>?> GetPlansAsync(Guid? categoryId = null)
     {
         var q = categoryId is null ? "/api/plans" : $"/api/plans?categoryId={categoryId}";
@@ -218,11 +224,103 @@ public class RahkarApiClient
     }
 }
 
-public record PlanDto(
-    Guid Id, string? Code, string? Title, string? Description,
-    decimal? InterestRate, bool IsActive, bool IsNegotiableRate, decimal? MaxAmount,
-    decimal? MaxPercentageOfInvoice, int? MinInstallments, int? MaxInstallments,
-    string? PaymentMethod, Guid? ProductCategoryId);
+public class PlanDto
+{
+    public Guid Id { get; set; }
+    public string? Code { get; set; }
+    public string? Title { get; set; }
+    public string? Description { get; set; }
+    public decimal? InterestRate { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsNegotiableRate { get; set; }
+    public decimal? MaxAmount { get; set; }
+    public decimal? MaxPercentageOfInvoice { get; set; }
+    public int? MinInstallments { get; set; }
+    public int? MaxInstallments { get; set; }
+    public string? PaymentMethod { get; set; }
+    public Guid? ProductCategoryId { get; set; }
+    public Guid? InquiryPackageId { get; set; }
+    public string? AllowedCategoryCodes { get; set; }
+    public string? CustomerDisplayTitle { get; set; }
+    public int HumanReviewDays { get; set; }
+    public string? DocumentGroupMode { get; set; }
+    public int? DocumentMinTotalWeight { get; set; }
+    public string? CollateralGroupMode { get; set; }
+    public int? CollateralMinTotalWeight { get; set; }
+    public List<PlanCollateralApiDto>? Collaterals { get; set; }
+    public List<PlanDocumentApiDto>? Documents { get; set; }
+    public List<PlanGroupReqApiDto>? GroupRequirements { get; set; }
+}
+
+public class PlanCollateralApiDto
+{
+    public Guid Id { get; set; }
+    public string? CollateralType { get; set; }
+    public string? Title { get; set; }
+    public int MinCount { get; set; } = 1;
+    public int? MaxCount { get; set; }
+    public string? GroupCode { get; set; }
+    public int Weight { get; set; } = 1;
+    public bool IsMandatory { get; set; } = true;
+    public decimal? MultiplierOfFacility { get; set; }
+    public string? AlternativeGroupCode { get; set; }
+    public long? MinAmountRial { get; set; }
+    public string? Conditions { get; set; }
+}
+
+public class PlanDocumentApiDto
+{
+    public Guid Id { get; set; }
+    public string? DocumentType { get; set; }
+    public string? Title { get; set; }
+    public bool IsMandatory { get; set; } = true;
+    public string? GroupCode { get; set; }
+    public int Weight { get; set; } = 1;
+    public string? Description { get; set; }
+}
+
+public class PlanGroupReqApiDto
+{
+    public Guid Id { get; set; }
+    public string? Kind { get; set; }
+    public string? GroupCode { get; set; }
+    public int MinCount { get; set; }
+    public string? Description { get; set; }
+}
+
+public class InquiryPackageDetailDto
+{
+    public Guid Id { get; set; }
+    public string? Code { get; set; }
+    public string? Title { get; set; }
+    public List<InquiryPackageItemApiDto>? Items { get; set; }
+    public List<InquiryPackageRuleApiDto>? Rules { get; set; }
+}
+
+public class InquiryPackageItemApiDto
+{
+    public Guid Id { get; set; }
+    public Guid InquiryDefinitionId { get; set; }
+    public string? Code { get; set; }
+    public string? Title { get; set; }
+    public decimal? Cost { get; set; }
+    public string? OwnerOrganization { get; set; }
+    public int ValidityMinutes { get; set; }
+    public bool IsMandatory { get; set; }
+}
+
+public class InquiryPackageRuleApiDto
+{
+    public Guid Id { get; set; }
+    public string? InquiryCode { get; set; }
+    public string? OutputKey { get; set; }
+    public string? OperatorName { get; set; }
+    public string? ExpectedValue { get; set; }
+    public string? ExpectedValueTo { get; set; }
+    public string? Description { get; set; }
+    public bool IsMandatory { get; set; }
+}
+
 
 public record CategoryDto(Guid Id, string? Code, string? Title, bool IsActive, int DisplayOrder, bool IsLeaf);
 

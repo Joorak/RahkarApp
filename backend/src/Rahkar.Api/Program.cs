@@ -1510,14 +1510,22 @@ static object MapPlan(FacilityPlan p) => new
     p.CustomerDisplayTitle,
     p.AllowedCategoryCodes,
     p.ContractTemplateBody,
+    p.DocumentGroupMode,
+    p.DocumentMinTotalWeight,
+    p.CollateralGroupMode,
+    p.CollateralMinTotalWeight,
     collateralCount = p.RequiredCollaterals?.Count ?? 0,
     documentCount = p.RequiredDocuments?.Count ?? 0,
     collaterals = (p.RequiredCollaterals ?? new List<PlanRequiredCollateral>()).Select(c => new {
-        c.Id, c.CollateralType, c.MinCount, c.Title, c.GroupCode, c.Weight,
-        c.MultiplierOfFacility, c.RequiredInquiryPackageId, c.IsMandatory
+        c.Id, c.CollateralType, c.MinCount, c.MaxCount, c.Title, c.GroupCode, c.Weight,
+        c.MultiplierOfFacility, c.RequiredInquiryPackageId, c.IsMandatory,
+        c.AlternativeGroupCode, c.MinAmountRial, c.Conditions, c.GuidanceText
     }),
     documents = (p.RequiredDocuments ?? new List<PlanRequiredDocument>()).Select(d => new {
         d.Id, d.DocumentType, d.Title, d.IsMandatory, d.GroupCode, d.Weight, d.Description
+    }),
+    groupRequirements = (p.GroupRequirements ?? new List<PlanGroupRequirement>()).Select(g => new {
+        g.Id, g.Kind, g.GroupCode, g.MinCount, g.Description
     })
 };
 static object MapRequest(FacilityRequest r) => new
@@ -1699,8 +1707,81 @@ app.MapPut("/api/admin/plans/{id:guid}/contract-template", async (Guid id, Contr
 }).WithTags("Admin");
 
 
+
+// بسته اعتبارسنجی برای مشتری (متصل به طرح)
+app.MapGet("/api/inquiry-packages/{id:guid}", async (Guid id, ApplicationDbContext db) =>
+{
+    var pkg = await db.InquiryPackages.AsNoTracking()
+        .Include(p => p.Items).ThenInclude(i => i.InquiryDefinition)
+        .Include(p => p.Rules)
+        .FirstOrDefaultAsync(p => p.Id == id && p.IsActive);
+    if (pkg is null) return Results.NotFound();
+    return Results.Ok(new {
+        pkg.Id, pkg.Code, pkg.Title, pkg.Description,
+        items = pkg.Items.OrderBy(i => i.DisplayOrder).Select(i => new {
+            i.Id, i.InquiryDefinitionId,
+            code = i.InquiryDefinition != null ? i.InquiryDefinition.Code : null,
+            title = i.InquiryDefinition != null ? (i.InquiryDefinition.CustomerDisplayTitle ?? i.InquiryDefinition.Title) : null,
+            cost = i.InquiryDefinition != null ? i.InquiryDefinition.Cost : null,
+            ownerOrganization = i.InquiryDefinition != null ? i.InquiryDefinition.OwnerOrganization : null,
+            apiUrl = i.InquiryDefinition != null ? i.InquiryDefinition.ApiUrl : null,
+            validityMinutes = i.InquiryDefinition != null ? i.InquiryDefinition.ValidityMinutes : 0,
+            i.IsMandatory, i.DisplayOrder
+        }),
+        rules = pkg.Rules.Where(r => r.IsActive).OrderBy(r => r.DisplayOrder).Select(r => new {
+            r.Id, r.InquiryCode, r.OutputKey, r.ValueType, operatorName = r.Operator.ToString(),
+            r.ExpectedValue, r.ExpectedValueTo, r.ExpectedValuesCsv, r.FailIfMissing, r.IsMandatory, r.Description
+        })
+    });
+}).WithTags("Catalog");
+
+app.MapPost("/api/admin/plans/{id:guid}/group-requirements", async (Guid id, GroupRequirementWriteDto dto, ApplicationDbContext db) =>
+{
+    var plan = await db.FacilityPlans.FirstOrDefaultAsync(p => p.Id == id);
+    if (plan is null) return Results.NotFound();
+    var e = new PlanGroupRequirement
+    {
+        Id = Guid.NewGuid(), PlanId = id,
+        Kind = dto.Kind ?? "Document",
+        GroupCode = dto.GroupCode ?? "A",
+        MinCount = dto.MinCount ?? 1,
+        Description = dto.Description,
+        CreatedAt = DateTime.UtcNow
+    };
+    db.Set<PlanGroupRequirement>().Add(e);
+    await db.SaveChangesAsync();
+    return Results.Ok(new { e.Id, e.Kind, e.GroupCode, e.MinCount });
+}).WithTags("Admin");
+
+app.MapDelete("/api/admin/plans/{planId:guid}/group-requirements/{itemId:guid}", async (Guid planId, Guid itemId, ApplicationDbContext db) =>
+{
+    var e = await db.Set<PlanGroupRequirement>().FirstOrDefaultAsync(x => x.Id == itemId && x.PlanId == planId);
+    if (e is null) return Results.NotFound();
+    db.Remove(e);
+    await db.SaveChangesAsync();
+    return Results.Ok();
+}).WithTags("Admin");
+
+app.MapPut("/api/admin/plans/{id:guid}/requirement-policy", async (Guid id, RequirementPolicyDto dto, ApplicationDbContext db) =>
+{
+    var plan = await db.FacilityPlans.FirstOrDefaultAsync(p => p.Id == id);
+    if (plan is null) return Results.NotFound();
+    if (!string.IsNullOrWhiteSpace(dto.DocumentGroupMode) && Enum.TryParse<RequirementGroupMode>(dto.DocumentGroupMode, true, out var dm))
+        plan.DocumentGroupMode = dm;
+    if (!string.IsNullOrWhiteSpace(dto.CollateralGroupMode) && Enum.TryParse<RequirementGroupMode>(dto.CollateralGroupMode, true, out var cm))
+        plan.CollateralGroupMode = cm;
+    plan.DocumentMinTotalWeight = dto.DocumentMinTotalWeight;
+    plan.CollateralMinTotalWeight = dto.CollateralMinTotalWeight;
+    plan.UpdatedAt = DateTime.UtcNow;
+    await db.SaveChangesAsync();
+    return Results.Ok(new { plan.Id, plan.DocumentGroupMode, plan.CollateralGroupMode });
+}).WithTags("Admin");
+
+
 app.Run();
 
+record GroupRequirementWriteDto(string? Kind, string? GroupCode, int? MinCount, string? Description);
+record RequirementPolicyDto(string? DocumentGroupMode, string? CollateralGroupMode, int? DocumentMinTotalWeight, int? CollateralMinTotalWeight);
 record PlanCollateralWriteDto(string? CollateralType, string? Title, int? MinCount, string? GroupCode, int? Weight, decimal? MultiplierOfPrincipalAndInterest, Guid? RequiredInquiryPackageId, bool RequireSayyadVerification = false);
 record PlanDocumentWriteDto(string? DocumentType, string? Title, bool? IsMandatory, int? MinCount, string? GroupCode, int? Weight, string? HelpText);
 record PackageItemWriteDto(Guid InquiryDefinitionId, bool? IsRequired = true, int? DisplayOrder = 0);
